@@ -349,7 +349,8 @@ auto write_encoded_tm_str(OutputIt out, string_view in, const std::locale& loc)
     FMT_INDETERMINATE auto unit = basic_memory_buffer<code_unit, 32>();
     write_codecvt(unit, in, loc);
     // In UTF-8 is used one to four one-byte code units.
-    FMT_INDETERMINATE auto u = to_utf8<code_unit, basic_memory_buffer<char, 32 * 4>>();
+    FMT_INDETERMINATE auto u =
+        to_utf8<code_unit, basic_memory_buffer<char, 32 * 4>>();
     if (!u.convert({unit.data(), unit.size()}))
       FMT_THROW(format_error("failed to format time"));
     return copy<char>(u.c_str(), u.c_str() + u.size(), out);
