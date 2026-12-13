@@ -2319,11 +2319,13 @@ class file_print_buffer<F, enable_if_t<has_flockfile<F>::value>>
   static void grow(buffer<char>& base, size_t) {
     auto& self = static_cast<file_print_buffer&>(base);
     self.file_.advance_write_buffer(self.size());
+    // Clear before flushing so that the destructor doesn't advance again if
+    // flush throws.
+    self.clear();
     if (self.file_.get_write_buffer().size == 0) self.file_.flush();
     auto buf = self.file_.get_write_buffer();
     FMT_ASSERT(buf.size > 0, "");
     self.set(buf.data, buf.size);
-    self.clear();
   }
 
  public:

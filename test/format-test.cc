@@ -2891,6 +2891,8 @@ TEST(format_test, print_to_broken_pipe) {
     // formatting, whose underlying write() then fails with EPIPE.
     auto data = std::string(1024 * 1024, 'x');
     EXPECT_THROW(fmt::print(write_end.get(), "{}", data), std::system_error);
+    // The failed flush must leave the file in a state that is safe to reuse.
+    EXPECT_THROW(fmt::print(write_end.get(), "{}", data), std::system_error);
   }
   std::signal(SIGPIPE, old_handler);
 }
