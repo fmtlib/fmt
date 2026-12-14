@@ -536,6 +536,15 @@ TEST(compile_time_formatting_test, floating_point) {
   EXPECT_EQ("9223372036854775808.000000",
             test_format<27>(FMT_COMPILE("{:f}"), 9223372036854775807.0));
   EXPECT_EQ("1e+23", test_format<6>(FMT_COMPILE("{}"), 1e23));
+  EXPECT_EQ("1.7976931348623157e+308",
+            test_format<24>(FMT_COMPILE("{}"), 1.7976931348623157e308));
+  EXPECT_EQ("2.2250738585072014e-308",
+            test_format<24>(FMT_COMPILE("{}"), 2.2250738585072014e-308));
+  EXPECT_EQ("5e-324", test_format<7>(FMT_COMPILE("{}"), 5e-324));
+  // A float is shortest as a float, not as the double it's converted to.
+  EXPECT_EQ("0.1", test_format<4>(FMT_COMPILE("{}"), 0.1f));
+  EXPECT_EQ("3.4028235e+38", test_format<14>(FMT_COMPILE("{}"), 3.4028235e38f));
+  EXPECT_EQ("1e-45", test_format<6>(FMT_COMPILE("{}"), 1e-45f));
   EXPECT_EQ("9.99999999999999916114e+22",
             test_format<27>(FMT_COMPILE("{:.20e}"), 1e23));
 

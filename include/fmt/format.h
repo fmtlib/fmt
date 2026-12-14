@@ -4536,6 +4536,30 @@ FMT_CONSTEXPR auto write_hexfloat(OutputIt out, string_view s,
 FMT_API auto format_zmij(double value, int& precision, bool fixed,
                          buffer<char>& buf, int& exp) -> bool;
 
+// Formats the shortest representation of a finite nonzero value as digits in
+// buf and returns the exponent of the last one.
+template <typename Float>
+FMT_CONSTEXPR20 auto format_shortest(Float value, buffer<char>& buf) -> int {
+  using traits = zmij::detail::float_traits<Float>;
+  auto bits = traits::to_bits(value);
+  auto bin_exp = static_cast<int>(traits::get_exp(bits));
+  auto bin_sig = static_cast<uint64_t>(traits::get_sig(bits));
+  if (bin_exp != 0)
+    bin_sig |= traits::implicit_bit;
+  else
+    bin_exp = 1;  // Subnormals use biased exponent 1 (min exponent).
+  auto dec =
+      zmij::detail::to_decimal<Float>(bin_sig, bin_exp - traits::exp_offset);
+  while (dec.sig % 10 == 0) {
+    dec.sig /= 10;
+    ++dec.exp;
+  }
+  int num_digits = count_digits(dec.sig);
+  buf.try_resize(to_unsigned(num_digits));
+  format_decimal<char>(buf.data(), dec.sig, num_digits);
+  return dec.exp;
+}
+
 template <typename Float>
 FMT_CONSTEXPR20 auto format_float(Float value, int precision,
                                   const format_specs& specs, bool binary32,
@@ -4558,7 +4582,13 @@ FMT_CONSTEXPR20 auto format_float(Float value, int precision,
   int exp = 0;
   bool use_dragon = true;
   unsigned dragon_flags = 0;
-  if (!is_fast_float<Float>() || is_constant_evaluated()) {
+  if (is_fast_float<Float>() && precision < 0) {
+    // The shortest representation in constant evaluation. At runtime, write
+    // uses to_decimal instead.
+    exp = binary32 ? format_shortest(static_cast<float>(value), buf)
+                   : format_shortest(static_cast<double>(value), buf);
+    use_dragon = false;
+  } else if (!is_fast_float<Float>() || is_constant_evaluated()) {
     const auto inv_log2_10 = 0.3010299956639812;  // 1 / log2(10)
     const auto f = basic_fp<uint128_t>(converted_value);
     // Compute exp, an approximate power of 10, such that
