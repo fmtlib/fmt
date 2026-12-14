@@ -3704,9 +3704,7 @@ FMT_CONSTEXPR20 auto write_nonfinite(OutputIt out, bool isnan,
   constexpr size_t str_size = 3;
   auto size = str_size + (s != sign::none ? 1 : 0);
   // Replace '0'-padding with space for non-finite values.
-  const bool is_zero_fill =
-      specs.fill_size() == 1 && specs.fill_unit<Char>() == '0';
-  if (is_zero_fill) specs.set_fill(' ');
+  if (specs.align() == align::numeric) specs.set_fill(' ');
   return write_padded<Char, align::right>(
       out, specs, size, [=](reserve_iterator<OutputIt> it) {
         if (s != sign::none) *it++ = detail::getsign<Char>(s);
