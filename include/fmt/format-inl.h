@@ -85,7 +85,7 @@ FMT_BEGIN_NAMESPACE
 namespace zmij {
 
 [[FMT_ZMIJ_MAYBE_UNUSED]] inline auto ctz(uint64_t x) noexcept -> int {
-  assert(x != 0);
+  FMT_ASSERT(x != 0, "");
 #if FMT_HAS_BUILTIN(__builtin_ctzll) || FMT_ZMIJ_GNUC_BUILTINS
   return __builtin_ctzll(x);
 #elif defined(_M_AMD64) || defined(_M_ARM64)
@@ -226,7 +226,7 @@ inline auto fpow(uint64_t* base, int base_exp, int n, uint64_t* r) noexcept
 // normalized to result_bits (top bit set). Requires |x| <= max_exp.
 [[FMT_ZMIJ_MAYBE_UNUSED]] inline auto compute(int x, uint64_t* m) noexcept
     -> int {
-  assert(x >= -max_exp && x <= max_exp);
+  FMT_ASSERT(x >= -max_exp && x <= max_exp, "");
   (void)max_exp;
   uint64_t p[work_limbs];
   int pe;
@@ -576,7 +576,7 @@ struct fixed_layout_table {
   FMT_CONSTEXPR auto get(int dec_exp, entry& scratch) const noexcept
       -> const entry& {
     constexpr auto min = traits::min_fixed_dec_exp;
-    assert(dec_exp >= min && dec_exp <= traits::max_fixed_dec_exp);
+    FMT_ASSERT(dec_exp >= min && dec_exp <= traits::max_fixed_dec_exp, "");
     if (!enable) return scratch = compute(dec_exp);
     return data[unsigned(dec_exp - min)];
   }
@@ -1202,7 +1202,7 @@ FMT_INLINE auto scale(uint64_t bin_sig, int bin_exp, int dec_exp) noexcept
     -> scaled_value {
   constexpr int shift = 64 - float_traits<Float>::digits;
   int point_shift = shift - compute_exp_shift(bin_exp, dec_exp);
-  assert(point_shift >= 1 && point_shift < 64);
+  FMT_ASSERT(point_shift >= 1 && point_shift < 64, "");
   uint128 pow10 = static_data.pow10_significands[-dec_exp];
   uint128 p = umul192_hi128(pow10.hi, pow10.lo + 1, uint64_t(bin_sig) << shift);
   return {p.hi >> point_shift, p.hi << (64 - point_shift), p.lo};
@@ -1454,7 +1454,7 @@ auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t> {
   int p10_exp = pow10::compute(-dec_exp, p10_sig);
   // value * 10**-dec_exp = bin_sig * p10_sig / 2**shift
   int shift = -(bin_exp + p10_exp);
-  assert(shift >= 128 && shift <= 256);
+  FMT_ASSERT(shift >= 128 && shift <= 256, "");
 
   // Scale by a power of 10 and split into integral and fractional parts.
   uint64_t sig64[2] = {uint64_t(bin_sig), uint64_t(uint128_t(bin_sig) >> 64)};
@@ -1540,7 +1540,7 @@ auto write_big(char* out, size_t n, Float value) noexcept -> size_t {
 template <typename Float>
 auto write_scientific(char* buffer, Float value, int precision) noexcept
     -> char* {
-  assert(precision >= 1 && precision <= 18);
+  FMT_ASSERT(precision >= 1 && precision <= 18, "");
   using traits = float_traits<Float>;
   auto bits = traits::to_bits(value);
   auto bin_exp = traits::get_exp(bits);
@@ -1569,7 +1569,7 @@ auto write_scientific(char* buffer, Float value, int precision) noexcept
 
 template <typename Float>
 auto write_general(char* buffer, Float value, int precision) noexcept -> char* {
-  assert(precision >= 1 && precision <= 18);
+  FMT_ASSERT(precision >= 1 && precision <= 18, "");
   using traits = float_traits<Float>;
   auto bits = traits::to_bits(value);
   auto bin_exp = traits::get_exp(bits);
@@ -1624,7 +1624,7 @@ auto write_general(char* buffer, Float value, int precision) noexcept -> char* {
 
 template <typename Float>
 auto write_fixed(char* buffer, Float value, int precision) noexcept -> char* {
-  assert(precision >= 0 && precision <= 18);
+  FMT_ASSERT(precision >= 0 && precision <= 18, "");
   using traits = float_traits<Float>;
   auto bits = traits::to_bits(value);
   auto bin_exp = traits::get_exp(bits);

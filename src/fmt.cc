@@ -62,7 +62,6 @@ module;
 #  include <string.h>
 #  include <time.h>
 #endif
-#include <cassert>
 #include <cerrno>
 #include <cfloat>
 #include <climits>

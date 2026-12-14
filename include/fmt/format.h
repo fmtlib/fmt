@@ -373,7 +373,6 @@ constexpr bool is_big_endian = false;
 FMT_END_NAMESPACE
 
 #ifndef FMT_MODULE
-#  include <assert.h>  // assert
 #  include <float.h>   // DBL_MANT_DIG, LDBL_MANT_DIG
 #  include <stddef.h>  // size_t
 #  include <stdint.h>  // uint64_t
@@ -590,7 +589,7 @@ inline FMT_CONSTEXPR auto umul192_hi128(uint64_t x_hi, uint64_t x_lo,
 constexpr auto compute_dec_exp(int bin_exp, bool regular = true) noexcept
     -> int {
 #if FMT_USE_CONSTEXPR  // In C++11, GCC rejects assert in noexcept constexpr.
-  assert(bin_exp >= -1334 && bin_exp <= 2620);
+  FMT_ASSERT(bin_exp >= -1334 && bin_exp <= 2620, "");
 #endif
   // 315653 is round(log10(2) * 2**20) and 131072 is -log10(3/4) * 2**20
   // rounded to a power of two.
@@ -746,7 +745,7 @@ inline FMT_CONSTEXPR auto compute_pow10(int exp) noexcept -> uint128 {
   using data = pow10_data<>;
   constexpr int min_exp = -307;
   constexpr int stride = sizeof(data::minor) / sizeof(*data::minor);
-  assert(exp >= min_exp && exp <= 341);
+  FMT_ASSERT(exp >= min_exp && exp <= 341, "");
   unsigned i = unsigned(exp - min_exp);
   uint64_t m = data::minor[(i + 24) % stride];
   unsigned j = (i + 24) / stride;
@@ -776,7 +775,7 @@ inline FMT_CONSTEXPR auto compute_pow10(int exp) noexcept -> uint128 {
 //   3 * 2**60 / 100 = 3.45...e+16  (needs shift = 2 + 1)
 inline FMT_CONSTEXPR auto compute_exp_shift(int bin_exp, int dec_exp) noexcept
     -> signed char {
-  assert(dec_exp >= -350 && dec_exp <= 350);
+  FMT_ASSERT(dec_exp >= -350 && dec_exp <= 350, "");
   // log2_pow10_sig = round(log2(10) * 2**log2_pow10_exp) + 1
   constexpr int log2_pow10_sig = 217707, log2_pow10_exp = 16;
   // pow10_bin_exp = floor(log2(10**-dec_exp))
@@ -789,7 +788,7 @@ inline FMT_CONSTEXPR auto compute_exp_shift(int bin_exp, int dec_exp) noexcept
 template <typename Float>
 inline FMT_CONSTEXPR20 auto to_decimal(uint64_t bin_sig, int bin_exp) noexcept
     -> dec_fp<> {
-  assert(bin_sig != 0);
+  FMT_ASSERT(bin_sig != 0, "");
   constexpr uint64_t implicit_bit = float_traits<Float>::implicit_bit;
   bool irregular = bin_sig == implicit_bit;
   int dec_exp = compute_dec_exp(bin_exp, !irregular);
@@ -875,10 +874,10 @@ struct bigint {
 
   // Shifts left by `n`.
   FMT_CONSTEXPR void shl(int n) noexcept {
-    assert(n >= 0);
+    FMT_ASSERT(n >= 0, "");
     if (num_limbs == 0) return;
     int limb_shift = n >> 5, bit_shift = n & 31;
-    assert(num_limbs + limb_shift + (bit_shift != 0) <= max_limbs);
+    FMT_ASSERT(num_limbs + limb_shift + (bit_shift != 0) <= max_limbs, "");
     if (bit_shift == 0) {
       for (int i = num_limbs - 1; i >= 0; --i) limbs[i + limb_shift] = limbs[i];
       num_limbs += limb_shift;
@@ -909,7 +908,7 @@ struct bigint {
 
   // Multiplies in place by a nonzero `factor`.
   FMT_CONSTEXPR void mul(uint32_t factor) noexcept {
-    assert(factor != 0);
+    FMT_ASSERT(factor != 0, "");
     uint64_t carry = 0;
     for (int i = 0; i < num_limbs; ++i) {
       uint64_t product = uint64_t(limbs[i]) * factor + carry;
@@ -917,13 +916,13 @@ struct bigint {
       carry = product >> 32;
     }
     if (carry == 0) return;
-    assert(num_limbs < max_limbs);
+    FMT_ASSERT(num_limbs < max_limbs, "");
     limbs[num_limbs++] = uint32_t(carry);
   }
 
   // Multiplies in place by 5**n.
   FMT_CONSTEXPR void mul_pow5(int n) noexcept {
-    assert(n >= 0);
+    FMT_ASSERT(n >= 0, "");
     while (n >= 13) {  // 5**13 is the largest power of five below 2**32.
       mul(1220703125u);
       n -= 13;
@@ -1037,7 +1036,7 @@ struct writer {
   // Copies at most `end - out` chars of `s[0..n)`; `n` must be non-negative.
   FMT_INLINE FMT_CONSTEXPR20 auto write(const char* s, int n) noexcept
       -> size_t {
-    assert(n >= 0);
+    FMT_ASSERT(n >= 0, "");
     if (zmij::detail::is_constant_evaluated()) {
       put(s, n);
     } else {
@@ -1049,7 +1048,7 @@ struct writer {
   }
   // Writes at most `end - out` copies of '0'; `n` must be non-negative.
   FMT_INLINE FMT_CONSTEXPR20 auto write_zeros(int n) noexcept -> size_t {
-    assert(n >= 0);
+    FMT_ASSERT(n >= 0, "");
     if (zmij::detail::is_constant_evaluated()) {
       put(nullptr, n);
     } else {
@@ -1159,7 +1158,7 @@ inline FMT_CONSTEXPR20 auto to_decimal_big(bigint num, int bin_exp,
     -> big_decimal {
   bool general = fmt == zmij::format::general;
   bool fixed = fmt == zmij::format::fixed;
-  assert(precision >= general);
+  FMT_ASSERT(precision >= general, "");
 
   digits[0] = '0';
   char* p = digits;
