@@ -1819,6 +1819,13 @@ TEST(format_test, prettify_float) {
   EXPECT_EQ(fmt::format("{}", 1e-5), "1e-05");
   EXPECT_EQ(fmt::format("{}", 1e15), "1000000000000000");
   EXPECT_EQ(fmt::format("{}", 1e16), "1e+16");
+  EXPECT_EQ(fmt::format("{}", 1e6f), "1000000");
+  EXPECT_EQ(fmt::format("{}", 1e7f), "1e+07");
+  // A width takes the path that uses exp_upper rather than zmij's output.
+  EXPECT_EQ(fmt::format("{:1}", 1e15), "1000000000000000");
+  EXPECT_EQ(fmt::format("{:1}", 1e16), "1e+16");
+  EXPECT_EQ(fmt::format("{:1}", 1e6f), "1000000");
+  EXPECT_EQ(fmt::format("{:1}", 1e7f), "1e+07");
   EXPECT_EQ(fmt::format("{}", 9.999e-5), "9.999e-05");
   EXPECT_EQ(fmt::format("{}", 1e10), "10000000000");
   EXPECT_EQ(fmt::format("{}", 1e11), "100000000000");
