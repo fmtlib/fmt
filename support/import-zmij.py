@@ -285,13 +285,11 @@ def generate(zmij_dir):
              '      "8081828384858687888990919293949596979899";\n'
              '  return &data[value * 2];\n'
              '}\n', 'using fmt::detail::digits2;\n')
-    # Used only by zmij-to-chars.h.
-    cc = cut(cc, 'template <typename UInt>\n'
-             'auto write_padded_digits(char* buffer, UInt value) noexcept '
-             '-> int {\n',
-             'template auto write_padded_digits(char*, uint64_t) noexcept '
-             '-> int;\n\n')
     # A header can't have explicit instantiation definitions.
+    cc = sub(cc, 'template auto write_padded_digits(char*, uint32_t) noexcept '
+             '-> int;\n'
+             'template auto write_padded_digits(char*, uint64_t) noexcept '
+             '-> int;\n\n', '')
     cc = cut(cc, 'template auto to_decimal(float value) noexcept '
              '-> dec_fp<>;\n', '#endif\n\n')
     if 'template auto' in cc:
