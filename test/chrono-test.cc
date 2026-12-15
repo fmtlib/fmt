@@ -613,6 +613,39 @@ auto format_tm(const std::tm& time, fmt::string_view spec,
   return os.str();
 }
 
+class long_time_put : public std::time_put<char> {
+ private:
+  size_t size_;
+
+ protected:
+  auto do_put(iter_type out, std::ios_base&, char, const std::tm*, char,
+              char) const -> iter_type override;
+
+ public:
+  explicit long_time_put(size_t size) : size_(size) {}
+};
+
+auto long_time_put::do_put(iter_type out, std::ios_base&, char, const std::tm*,
+                           char, char) const -> iter_type {
+  for (size_t i = 0; i < size_; ++i) *out++ = 'x';
+  return out;
+}
+
+TEST(chrono_test, long_locale_time) {
+  for (size_t size : {0u, 32u, 33u, 256u}) {
+    auto loc = std::locale(std::locale::classic(), new long_time_put(size));
+    EXPECT_EQ(std::string(size, 'x'), fmt::format(loc, "{:L%c}", make_tm()));
+  }
+}
+
+TEST(chrono_test, long_wide_tm_string) {
+  auto result = std::wstring();
+  fmt::detail::write_tm_str<wchar_t>(std::back_inserter(result),
+                                     std::string(256, 'x'),
+                                     std::locale::classic());
+  EXPECT_EQ(std::wstring(256, L'x'), result);
+}
+
 TEST(chrono_test, locale) {
   auto loc = get_locale("ja_JP.utf8");
   if (loc == std::locale::classic()) return;
@@ -1146,10 +1179,10 @@ TEST(chrono_test, calendar_padding) {
   EXPECT_EQ("  Jan", fmt::format("{:>5}", fmt::month(1)));
   EXPECT_EQ("2024 ", fmt::format("{:5}", fmt::year(2024)));
   EXPECT_EQ("  Sat", fmt::format("{:>5}", fmt::weekday(6)));
-  EXPECT_EQ(" 2024-01-05",
-            fmt::format("{:>11}",
-                        fmt::year_month_day(fmt::year(2024), fmt::month(1),
-                                            fmt::day(5))));
+  EXPECT_EQ(
+      " 2024-01-05",
+      fmt::format("{:>11}", fmt::year_month_day(fmt::year(2024), fmt::month(1),
+                                                fmt::day(5))));
 
   // An explicit chrono format still overrides the default.
   EXPECT_EQ("January", fmt::format("{:%B}", fmt::month(1)));
