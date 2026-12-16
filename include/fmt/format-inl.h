@@ -1872,6 +1872,27 @@ FMT_FUNC auto decimal_point_impl(locale_ref loc) -> Char {
 }
 
 #if FMT_USE_LOCALE
+template <typename CodeUnit>
+FMT_FUNC auto write_codecvt(buffer<CodeUnit>& out, string_view in,
+                            locale_ref loc) -> bool {
+  auto locale = loc.get<detail::locale>();
+  FMT_PRAGMA_CLANG(diagnostic push)
+  FMT_PRAGMA_CLANG(diagnostic ignored "-Wdeprecated")
+  auto& f = use_facet<std::codecvt<CodeUnit, char, std::mbstate_t>>(locale);
+  FMT_PRAGMA_CLANG(diagnostic pop)
+  auto mb = std::mbstate_t();
+  const char* from_next = nullptr;
+  size_t size = out.size();
+  // Each input byte produces at most one code unit.
+  out.try_reserve(size + in.size());
+  CodeUnit* end = nullptr;
+  auto result = f.in(mb, in.begin(), in.end(), from_next, out.data() + size,
+                     out.data() + out.capacity(), end);
+  if (result != std::codecvt_base::ok) return false;
+  out.try_resize(to_unsigned(end - out.data()));
+  return true;
+}
+
 FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     -> bool {
   auto locale = loc.get<detail::locale>();
@@ -1879,30 +1900,13 @@ FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     buf.append(in.begin(), in.end());
     return true;
   }
-  // char16_t and char32_t codecvts are broken in MSVC (linkage errors) and
-  // gcc-4.
-#  if FMT_MSC_VERSION != 0 ||  \
-      (defined(__GLIBCXX__) && \
-       (!defined(_GLIBCXX_USE_DUAL_ABI) || _GLIBCXX_USE_DUAL_ABI == 0))
-  // The _GLIBCXX_USE_DUAL_ABI macro is always defined in libstdc++ from gcc-5
-  // and newer.
-  using code_unit = wchar_t;
-#  else
+#  if FMT_USE_UTF_CODECVT
   using code_unit = char32_t;
+#  else
+  using code_unit = wchar_t;
 #  endif
-  FMT_PRAGMA_CLANG(diagnostic push)
-  FMT_PRAGMA_CLANG(diagnostic ignored "-Wdeprecated")
-  auto& f = use_facet<std::codecvt<code_unit, char, std::mbstate_t>>(locale);
-  FMT_PRAGMA_CLANG(diagnostic pop)
   FMT_INDETERMINATE auto units = basic_memory_buffer<code_unit, 32>();
-  units.reserve(in.size());
-  code_unit* end = nullptr;
-  auto mb = std::mbstate_t();
-  const char* from_next = nullptr;
-  auto result = f.in(mb, in.begin(), in.end(), from_next, units.data(),
-                     units.data() + units.capacity(), end);
-  if (result != std::codecvt_base::ok) return false;
-  units.resize(to_unsigned(end - units.data()));
+  if (!write_codecvt(units, in, loc)) return false;
   // In UTF-8 is used one to four one-byte code units.
   FMT_INDETERMINATE auto u =
       to_utf8<code_unit, basic_memory_buffer<char, 32 * 4>>();
