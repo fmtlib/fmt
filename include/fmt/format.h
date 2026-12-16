@@ -280,14 +280,6 @@ class uint128 {
       -> uint128 {
     return {lhs.hi - rhs.hi - (lhs.lo - rhs.lo > lhs.lo), lhs.lo - rhs.lo};
   }
-  friend FMT_CONSTEXPR auto operator*(uint128 lhs, uint32_t rhs) noexcept
-      -> uint128 {
-    FMT_ASSERT(lhs.hi == 0, "");
-    uint64_t upper = (lhs.lo >> 32) * rhs;
-    uint64_t lower = (lhs.lo & ~uint32_t()) * rhs;
-    uint64_t new_lo = (upper << 32) + lower;
-    return {(upper >> 32) + (new_lo < lower ? 1 : 0), new_lo};
-  }
   friend constexpr auto operator%(uint128 lhs, uint32_t d) noexcept
       -> uint64_t {
     // (UINT64_MAX % d + 1) % d is 2**64 mod d, which fits in 32 bits.
@@ -316,30 +308,6 @@ class uint128 {
   }
   FMT_CONSTEXPR auto operator+=(uint128 n) noexcept -> uint128& {
     return *this = *this + n;
-  }
-  FMT_CONSTEXPR20 auto operator+=(uint64_t n) noexcept -> uint128& {
-    if (is_constant_evaluated()) {
-      lo += n;
-      hi += (lo < n ? 1 : 0);
-      return *this;
-    }
-#if FMT_HAS_BUILTIN(__builtin_addcll) && !defined(__ibmxl__)
-    ullong carry;
-    lo = __builtin_addcll(lo, n, 0, &carry);
-    hi += carry;
-#elif FMT_HAS_BUILTIN(__builtin_ia32_addcarryx_u64) && !defined(__ibmxl__)
-    ullong result;
-    auto carry = __builtin_ia32_addcarryx_u64(0, lo, n, &result);
-    lo = result;
-    hi += carry;
-#elif defined(_MSC_VER) && defined(_M_AMD64)
-    auto carry = _addcarry_u64(0, lo, n, &lo);
-    _addcarry_u64(carry, hi, 0, &hi);
-#else
-    lo += n;
-    hi += (lo < n ? 1 : 0);
-#endif
-    return *this;
   }
   FMT_CONSTEXPR auto operator++() noexcept -> uint128& {
     if (++lo == 0) ++hi;
@@ -3167,42 +3135,6 @@ FMT_CONSTEXPR auto write_exponent(int exp, OutputIt out) -> OutputIt {
   return out;
 }
 
-// A floating-point number f * pow(2, e) where F is an unsigned type.
-template <typename F> struct basic_fp {
-  F f;
-  int e;
-
-  constexpr basic_fp() : f(0), e(0) {}
-
-  // Constructs fp from an IEEE754 floating-point number.
-  template <typename Float> FMT_CONSTEXPR basic_fp(Float n) { assign(n); }
-
-  // Assigns n to this and return true iff predecessor is closer than successor.
-  template <typename Float, FMT_ENABLE_IF(!is_double_double<Float>::value)>
-  FMT_CONSTEXPR auto assign(Float n) -> bool {
-    using traits = zmij::detail::float_traits<Float>;
-    auto bits = traits::to_bits(n);
-    f = static_cast<F>(traits::get_sig(bits));
-    auto biased_e = static_cast<int>(traits::get_exp(bits));
-    // The predecessor is closer if n is a normalized power of 2 (f == 0)
-    // other than the smallest normalized number (biased_e > 1). get_sig
-    // excludes x87's explicit integer bit.
-    auto is_predecessor_closer = f == 0 && biased_e > 1;
-    if (biased_e == 0)
-      biased_e = 1;  // Subnormals use biased exponent 1 (min exponent).
-    else
-      f += static_cast<F>(traits::implicit_bit);
-    e = biased_e - traits::exp_offset;
-    return is_predecessor_closer;
-  }
-
-  template <typename Float, FMT_ENABLE_IF(is_double_double<Float>::value)>
-  FMT_CONSTEXPR auto assign(Float n) -> bool {
-    static_assert(std::numeric_limits<double>::is_iec559, "unsupported FP");
-    return assign(static_cast<double>(n));
-  }
-};
-
 template <typename T, bool doublish = num_bits<T>() == num_bits<double>()>
 using convert_float_result =
     conditional_t<std::is_same<T, float>::value || doublish, double, T>;
@@ -4226,398 +4158,6 @@ inline FMT_CONSTEXPR20 void adjust_precision(int& precision, int exp10) {
   precision += exp10;
 }
 
-class bigint {
- private:
-  // A bigint is a number in the form bigit_[N - 1] ... bigit_[0] * 32^exp_.
-  using bigit = uint32_t;  // A big digit.
-  using double_bigit = uint64_t;
-  enum { bigit_bits = num_bits<bigit>() };
-  enum { bigits_capacity = 32 };
-  basic_memory_buffer<bigit, bigits_capacity> bigits_;
-  int exp_;
-
-  friend struct formatter<bigint>;
-
-  FMT_CONSTEXPR auto get_bigit(int i) const -> bigit {
-    return i >= exp_ && i < num_bigits() ? bigits_[i - exp_] : 0;
-  }
-
-  FMT_CONSTEXPR void subtract_bigits(int index, bigit other, bigit& borrow) {
-    auto result = double_bigit(bigits_[index]) - other - borrow;
-    bigits_[index] = static_cast<bigit>(result);
-    borrow = static_cast<bigit>(result >> (bigit_bits * 2 - 1));
-  }
-
-  FMT_CONSTEXPR void remove_leading_zeros() {
-    int num_bigits = static_cast<int>(bigits_.size()) - 1;
-    while (num_bigits > 0 && bigits_[num_bigits] == 0) --num_bigits;
-    bigits_.resize(to_unsigned(num_bigits + 1));
-  }
-
-  // Computes *this -= other assuming aligned bigints and *this >= other.
-  FMT_CONSTEXPR void subtract_aligned(const bigint& other) {
-    FMT_ASSERT(other.exp_ >= exp_, "unaligned bigints");
-    FMT_ASSERT(compare(*this, other) >= 0, "");
-    bigit borrow = 0;
-    int i = other.exp_ - exp_;
-    for (size_t j = 0, n = other.bigits_.size(); j != n; ++i, ++j)
-      subtract_bigits(i, other.bigits_[j], borrow);
-    if (borrow != 0) subtract_bigits(i, 0, borrow);
-    FMT_ASSERT(borrow == 0, "");
-    remove_leading_zeros();
-  }
-
-  FMT_CONSTEXPR void multiply(uint32_t value) {
-    bigit carry = 0;
-    const double_bigit wide_value = value;
-    for (size_t i = 0, n = bigits_.size(); i < n; ++i) {
-      double_bigit result = bigits_[i] * wide_value + carry;
-      bigits_[i] = static_cast<bigit>(result);
-      carry = static_cast<bigit>(result >> bigit_bits);
-    }
-    if (carry != 0) bigits_.push_back(carry);
-  }
-
-  template <typename UInt, FMT_ENABLE_IF(std::is_same<UInt, uint64_t>::value ||
-                                         std::is_same<UInt, uint128_t>::value)>
-  FMT_CONSTEXPR void multiply(UInt value) {
-    using half_uint =
-        conditional_t<std::is_same<UInt, uint128_t>::value, uint64_t, uint32_t>;
-    const int shift = num_bits<half_uint>() - bigit_bits;
-    const UInt lower = static_cast<half_uint>(value);
-    const UInt upper = value >> num_bits<half_uint>();
-    UInt carry = 0;
-    for (size_t i = 0, n = bigits_.size(); i < n; ++i) {
-      UInt result = lower * bigits_[i] + static_cast<bigit>(carry);
-      carry = (upper * bigits_[i] << shift) + (result >> bigit_bits) +
-              (carry >> bigit_bits);
-      bigits_[i] = static_cast<bigit>(result);
-    }
-    while (carry != 0) {
-      bigits_.push_back(static_cast<bigit>(carry));
-      carry >>= bigit_bits;
-    }
-  }
-
-  template <typename UInt, FMT_ENABLE_IF(std::is_same<UInt, uint64_t>::value ||
-                                         std::is_same<UInt, uint128_t>::value)>
-  FMT_CONSTEXPR void assign(UInt n) {
-    size_t num_bigits = 0;
-    do {
-      bigits_[num_bigits++] = static_cast<bigit>(n);
-      n >>= bigit_bits;
-    } while (n != 0);
-    bigits_.resize(num_bigits);
-    exp_ = 0;
-  }
-
- public:
-  FMT_CONSTEXPR bigint() : exp_(0) {}
-  explicit bigint(uint64_t n) { assign(n); }
-
-  bigint(const bigint&) = delete;
-  void operator=(const bigint&) = delete;
-
-  FMT_CONSTEXPR void assign(const bigint& other) {
-    auto size = other.bigits_.size();
-    bigits_.resize(size);
-    auto data = other.bigits_.data();
-    copy<bigit>(data, data + size, bigits_.data());
-    exp_ = other.exp_;
-  }
-
-  template <typename Int> FMT_CONSTEXPR void operator=(Int n) {
-    FMT_ASSERT(n > 0, "");
-    assign(uint64_or_128_t<Int>(n));
-  }
-
-  FMT_CONSTEXPR auto num_bigits() const -> int {
-    return static_cast<int>(bigits_.size()) + exp_;
-  }
-
-  FMT_CONSTEXPR auto operator<<=(int shift) -> bigint& {
-    FMT_ASSERT(shift >= 0, "");
-    exp_ += shift / bigit_bits;
-    shift %= bigit_bits;
-    if (shift == 0) return *this;
-    bigit carry = 0;
-    for (size_t i = 0, n = bigits_.size(); i < n; ++i) {
-      bigit c = bigits_[i] >> (bigit_bits - shift);
-      bigits_[i] = (bigits_[i] << shift) + carry;
-      carry = c;
-    }
-    if (carry != 0) bigits_.push_back(carry);
-    return *this;
-  }
-
-  template <typename Int> FMT_CONSTEXPR auto operator*=(Int value) -> bigint& {
-    FMT_ASSERT(value > 0, "");
-    multiply(uint32_or_64_or_128_t<Int>(value));
-    return *this;
-  }
-
-  friend FMT_CONSTEXPR auto compare(const bigint& b1, const bigint& b2) -> int {
-    int num_bigits1 = b1.num_bigits(), num_bigits2 = b2.num_bigits();
-    if (num_bigits1 != num_bigits2) return num_bigits1 > num_bigits2 ? 1 : -1;
-    int i = static_cast<int>(b1.bigits_.size()) - 1;
-    int j = static_cast<int>(b2.bigits_.size()) - 1;
-    int end = i - j;
-    if (end < 0) end = 0;
-    for (; i >= end; --i, --j) {
-      bigit b1_bigit = b1.bigits_[i], b2_bigit = b2.bigits_[j];
-      if (b1_bigit != b2_bigit) return b1_bigit > b2_bigit ? 1 : -1;
-    }
-    if (i != j) return i > j ? 1 : -1;
-    return 0;
-  }
-
-  // Returns compare(lhs1 + lhs2, rhs).
-  friend FMT_CONSTEXPR auto add_compare(const bigint& lhs1, const bigint& lhs2,
-                                        const bigint& rhs) -> int {
-    int max_lhs_bigits = max_of(lhs1.num_bigits(), lhs2.num_bigits());
-    int num_rhs_bigits = rhs.num_bigits();
-    if (max_lhs_bigits + 1 < num_rhs_bigits) return -1;
-    if (max_lhs_bigits > num_rhs_bigits) return 1;
-    double_bigit borrow = 0;
-    int min_exp = min_of(min_of(lhs1.exp_, lhs2.exp_), rhs.exp_);
-    for (int i = num_rhs_bigits - 1; i >= min_exp; --i) {
-      double_bigit sum = double_bigit(lhs1.get_bigit(i)) + lhs2.get_bigit(i);
-      bigit rhs_bigit = rhs.get_bigit(i);
-      if (sum > rhs_bigit + borrow) return 1;
-      borrow = rhs_bigit + borrow - sum;
-      if (borrow > 1) return -1;
-      borrow <<= bigit_bits;
-    }
-    return borrow != 0 ? -1 : 0;
-  }
-
-  // Assigns pow(10, exp) to this bigint.
-  FMT_CONSTEXPR20 void assign_pow10(int exp) {
-    FMT_ASSERT(exp >= 0, "");
-    if (exp == 0) return *this = 1;
-    int bitmask =
-        1 << (num_bits<unsigned>() - clz(static_cast<uint32_t>(exp)) - 1);
-    // pow(10, exp) = pow(5, exp) * pow(2, exp). First compute pow(5, exp) by
-    // repeated squaring and multiplication.
-    *this = 5;
-    bitmask >>= 1;
-    while (bitmask != 0) {
-      square();
-      if ((exp & bitmask) != 0) *this *= 5;
-      bitmask >>= 1;
-    }
-    *this <<= exp;  // Multiply by pow(2, exp) by shifting.
-  }
-
-  FMT_CONSTEXPR20 void square() {
-    int num_bigits = static_cast<int>(bigits_.size());
-    int num_result_bigits = 2 * num_bigits;
-    FMT_INDETERMINATE basic_memory_buffer<bigit, bigits_capacity> n(
-        std::move(bigits_));
-    bigits_.resize(to_unsigned(num_result_bigits));
-    auto sum = uint128_t();
-    for (int bigit_index = 0; bigit_index < num_bigits; ++bigit_index) {
-      // Compute bigit at position bigit_index of the result by adding
-      // cross-product terms n[i] * n[j] such that i + j == bigit_index.
-      for (int i = 0, j = bigit_index; j >= 0; ++i, --j) {
-        // Most terms are multiplied twice which can be optimized in the future.
-        sum += double_bigit(n[i]) * n[j];
-      }
-      bigits_[bigit_index] = static_cast<bigit>(sum);
-      sum >>= num_bits<bigit>();  // Compute the carry.
-    }
-    // Do the same for the top half.
-    for (int bigit_index = num_bigits; bigit_index < num_result_bigits;
-         ++bigit_index) {
-      for (int j = num_bigits - 1, i = bigit_index - j; i < num_bigits;)
-        sum += double_bigit(n[i++]) * n[j--];
-      bigits_[bigit_index] = static_cast<bigit>(sum);
-      sum >>= num_bits<bigit>();
-    }
-    remove_leading_zeros();
-    exp_ *= 2;
-  }
-
-  // If this bigint has a bigger exponent than other, adds trailing zero to make
-  // exponents equal. This simplifies some operations such as subtraction.
-  FMT_CONSTEXPR void align(const bigint& other) {
-    int exp_difference = exp_ - other.exp_;
-    if (exp_difference <= 0) return;
-    int num_bigits = static_cast<int>(bigits_.size());
-    bigits_.resize(to_unsigned(num_bigits + exp_difference));
-    for (int i = num_bigits - 1, j = i + exp_difference; i >= 0; --i, --j)
-      bigits_[j] = bigits_[i];
-    fill_n(bigits_.data(), to_unsigned(exp_difference), 0U);
-    exp_ -= exp_difference;
-  }
-
-  // Divides this bignum by divisor, assigning the remainder to this and
-  // returning the quotient.
-  FMT_CONSTEXPR auto divmod_assign(const bigint& divisor) -> int {
-    FMT_ASSERT(this != &divisor, "");
-    if (compare(*this, divisor) < 0) return 0;
-    FMT_ASSERT(divisor.bigits_[divisor.bigits_.size() - 1u] != 0, "");
-    align(divisor);
-    int quotient = 0;
-    do {
-      subtract_aligned(divisor);
-      ++quotient;
-    } while (compare(*this, divisor) >= 0);
-    return quotient;
-  }
-};
-
-// format_dragon flags.
-enum dragon {
-  predecessor_closer = 1,
-  fixup = 2,  // Run fixup to correct exp10 which can be off by one.
-  fixed = 4,
-};
-
-// Formats a floating-point number using a variation of the Fixed-Precision
-// Positive Floating-Point Printout ((FPP)^2) algorithm by Steele & White:
-// https://fmt.dev/papers/p372-steele.pdf.
-FMT_CONSTEXPR20 inline void format_dragon(basic_fp<uint128_t> value,
-                                          unsigned flags, int num_digits,
-                                          buffer<char>& buf, int& exp10) {
-  FMT_INDETERMINATE bigint numerator;    // 2 * R in (FPP)^2.
-  FMT_INDETERMINATE bigint denominator;  // 2 * S in (FPP)^2.
-  // lower and upper are differences between value and corresponding boundaries.
-  FMT_INDETERMINATE bigint lower;  // (M^- in (FPP)^2).
-  FMT_INDETERMINATE bigint
-      upper_store;          // upper's value if different from lower.
-  bigint* upper = nullptr;  // (M^+ in (FPP)^2).
-  // Shift numerator and denominator by an extra bit or two (if lower boundary
-  // is closer) to make lower and upper integers. This eliminates multiplication
-  // by 2 during later computations.
-  bool is_predecessor_closer = (flags & dragon::predecessor_closer) != 0;
-  int shift = is_predecessor_closer ? 2 : 1;
-  if (value.e >= 0) {
-    numerator = value.f;
-    numerator <<= value.e + shift;
-    lower = 1;
-    lower <<= value.e;
-    if (is_predecessor_closer) {
-      upper_store = 1;
-      upper_store <<= value.e + 1;
-      upper = &upper_store;
-    }
-    denominator.assign_pow10(exp10);
-    denominator <<= shift;
-  } else if (exp10 < 0) {
-    numerator.assign_pow10(-exp10);
-    lower.assign(numerator);
-    if (is_predecessor_closer) {
-      upper_store.assign(numerator);
-      upper_store <<= 1;
-      upper = &upper_store;
-    }
-    numerator *= value.f;
-    numerator <<= shift;
-    denominator = 1;
-    denominator <<= shift - value.e;
-  } else {
-    numerator = value.f;
-    numerator <<= shift;
-    denominator.assign_pow10(exp10);
-    denominator <<= shift - value.e;
-    lower = 1;
-    if (is_predecessor_closer) {
-      upper_store = 1ULL << 1;
-      upper = &upper_store;
-    }
-  }
-  int even = static_cast<int>((value.f & 1) == 0);
-  if (!upper) upper = &lower;
-  bool shortest = num_digits < 0;
-  if ((flags & dragon::fixup) != 0) {
-    // In the shortest mode the upper boundary is included because the output
-    // may round up to the next power of 10. With a given number of digits,
-    // rounding happens after digit generation, so only the value is compared.
-    bool too_high =
-        shortest ? add_compare(numerator, *upper, denominator) + even <= 0
-                 : compare(numerator, denominator) < 0;
-    if (too_high) {
-      --exp10;
-      numerator *= 10;
-      if (num_digits < 0) {
-        lower *= 10;
-        if (upper != &lower) *upper *= 10;
-      }
-    }
-    if ((flags & dragon::fixed) != 0) adjust_precision(num_digits, exp10 + 1);
-  }
-  // Invariant: value == (numerator / denominator) * pow(10, exp10).
-  if (shortest) {
-    // Generate the shortest representation.
-    num_digits = 0;
-    char* data = buf.data();
-    for (;;) {
-      int digit = numerator.divmod_assign(denominator);
-      bool low = compare(numerator, lower) - even < 0;  // numerator <[=] lower.
-      // numerator + upper >[=] pow10:
-      bool high = add_compare(numerator, *upper, denominator) + even > 0;
-      data[num_digits++] = static_cast<char>('0' + digit);
-      if (low || high) {
-        if (!low) {
-          ++data[num_digits - 1];
-        } else if (high) {
-          int result = add_compare(numerator, numerator, denominator);
-          // Round half to even.
-          if (result > 0 || (result == 0 && (digit % 2) != 0))
-            ++data[num_digits - 1];
-        }
-        buf.try_resize(to_unsigned(num_digits));
-        exp10 -= num_digits - 1;
-        return;
-      }
-      numerator *= 10;
-      lower *= 10;
-      if (upper != &lower) *upper *= 10;
-    }
-  }
-  // Generate the given number of digits.
-  exp10 -= num_digits - 1;
-  if (num_digits <= 0) {
-    auto digit = '0';
-    if (num_digits == 0) {
-      denominator *= 10;
-      digit = add_compare(numerator, numerator, denominator) > 0 ? '1' : '0';
-    }
-    buf.push_back(digit);
-    return;
-  }
-  buf.try_resize(to_unsigned(num_digits));
-  for (int i = 0; i < num_digits - 1; ++i) {
-    int digit = numerator.divmod_assign(denominator);
-    buf[i] = static_cast<char>('0' + digit);
-    numerator *= 10;
-  }
-  int digit = numerator.divmod_assign(denominator);
-  auto result = add_compare(numerator, numerator, denominator);
-  if (result > 0 || (result == 0 && (digit % 2) != 0)) {
-    if (digit == 9) {
-      const auto overflow = '0' + 10;
-      buf[num_digits - 1] = overflow;
-      // Propagate the carry.
-      for (int i = num_digits - 1; i > 0 && buf[i] == overflow; --i) {
-        buf[i] = '0';
-        ++buf[i - 1];
-      }
-      if (buf[0] == overflow) {
-        buf[0] = '1';
-        if ((flags & dragon::fixed) != 0)
-          buf.push_back('0');
-        else
-          ++exp10;
-      }
-      return;
-    }
-    ++digit;
-  }
-  buf[num_digits - 1] = static_cast<char>('0' + digit);
-}
-
 // Formats a floating-point number using the hexfloat format.
 template <typename Float, FMT_ENABLE_IF(!is_double_double<Float>::value)>
 FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
@@ -4629,32 +4169,38 @@ FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
   using traits = zmij::detail::float_traits<Float>;
   using carrier_uint = typename traits::sig_type;
 
-  basic_fp<carrier_uint> f(value);
-  f.e += traits::num_sig_bits;
+  auto bits = traits::to_bits(value);
+  carrier_uint f = traits::get_sig(bits);
+  int e = static_cast<int>(traits::get_exp(bits));
+  if (e == 0)
+    e = 1;  // Subnormals use biased exponent 1 (min exponent).
+  else
+    f += traits::implicit_bit;
+  e += traits::num_sig_bits - traits::exp_offset;
   // Reset the exponent for zero to print it as 0x0p+0.
-  if (f.f == 0) f.e = 0;
+  if (f == 0) e = 0;
 
   const auto num_xdigits = (traits::digits + 3) / 4;
 
   const auto leading_shift = ((num_xdigits - 1) * 4);
   const auto leading_mask = carrier_uint(0xF) << leading_shift;
   const auto leading_xdigit =
-      static_cast<uint32_t>((f.f & leading_mask) >> leading_shift);
-  if (leading_xdigit > 1) f.e -= (32 - clz(leading_xdigit) - 1);
+      static_cast<uint32_t>((f & leading_mask) >> leading_shift);
+  if (leading_xdigit > 1) e -= (32 - clz(leading_xdigit) - 1);
 
   int print_xdigits = num_xdigits - 1;
   if (specs.precision >= 0 && print_xdigits > specs.precision) {
     const int shift = (print_xdigits - specs.precision) * 4;
     const auto inc = carrier_uint(1) << shift;
     // Round half to even like printf.
-    f.f += (inc >> 1) - 1 + ((f.f >> shift) & 1);
+    f += (inc >> 1) - 1 + ((f >> shift) & 1);
 
     // Check x87 long double overflow past its explicit integer bit.
     if (traits::digits == 64) {
       const auto overflow_bit = carrier_uint(1) << traits::digits;
-      if ((f.f & overflow_bit) == overflow_bit) {
-        f.f >>= 4;
-        f.e += 4;
+      if ((f & overflow_bit) == overflow_bit) {
+        f >>= 4;
+        e += 4;
       }
     }
 
@@ -4663,7 +4209,7 @@ FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
 
   char xdigits[num_bits<carrier_uint>() / 4];
   detail::fill_n(xdigits, sizeof(xdigits), '0');
-  format_base2e(4, xdigits, f.f, num_xdigits, specs.upper());
+  format_base2e(4, xdigits, f, num_xdigits, specs.upper());
 
   // Remove zero tail.
   while (print_xdigits > 0 && xdigits[print_xdigits] == '0') --print_xdigits;
@@ -4677,12 +4223,12 @@ FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
   buf.push_back(specs.upper() ? 'P' : 'p');
 
   uint32_t abs_e;
-  if (f.e < 0) {
+  if (e < 0) {
     buf.push_back('-');
-    abs_e = static_cast<uint32_t>(-f.e);
+    abs_e = static_cast<uint32_t>(-e);
   } else {
     buf.push_back('+');
-    abs_e = static_cast<uint32_t>(f.e);
+    abs_e = static_cast<uint32_t>(e);
   }
   format_decimal<char>(appender(buf), abs_e, detail::count_digits(abs_e));
 }
