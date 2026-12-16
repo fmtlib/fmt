@@ -960,9 +960,188 @@ inline FMT_CONSTEXPR auto any_nonzero(const char* first,
 // Converts `value` to the shortest correctly rounded decimal (see to_decimal).
 template <typename Float> auto to_decimal(Float value) noexcept -> dec_fp<>;
 
+// Computes a power of ten on the fly (no tables): 10**k = 5**k * 2**k. We raise
+// 5 (or 1/5 for k < 0) to the k as a fixed-width significand * 2**exp, top bit
+// set in work_limbs little-endian limbs, folding 2**k into the exponent.
+namespace pow10 {
+constexpr int work_bits = 320;                  // internal working precision
+constexpr int work_limbs = work_bits / 64;      // working limbs (5)
+constexpr int result_bits = 256;                // bits kept in a returned power
+constexpr int result_limbs = result_bits / 64;  // result limbs (4)
+constexpr int max_exp = 6000;
+
+// out[0..na+nb) = a[0..na) * b[0..nb), base 2**64, little endian.
+inline void mul(const uint64_t* a, int na, const uint64_t* b, int nb,
+                uint64_t* out) noexcept {
+  memset(out, 0, size_t(na + nb) * sizeof(*out));
+  for (int i = 0; i < na; ++i) {
+    uint64_t carry = 0;
+    for (int j = 0; j < nb; ++j) {
+      uint128_t p = umul128(a[i], b[j]);
+      uint64_t lo = uint64_t(p), hi = uint64_t(p >> 64);
+      uint64_t s = out[i + j] + lo;
+      uint64_t c = uint64_t(s < lo);
+      s += carry;
+      c += uint64_t(s < carry);
+      out[i + j] = s;
+      carry = hi + c;
+    }
+    out[i + nb] = carry;  // this limb is still zero: prior rows stop at i+nb-1
+  }
+}
+
+// out[0..outn) = bits [shift, shift + 64*outn) of a[0..n), truncating low bits.
+inline void extract(const uint64_t* a, int n, int shift, uint64_t* out,
+                    int outn) noexcept {
+  int ws = shift >> 6, bs = shift & 63;
+  for (int i = 0; i < outn; ++i) {
+    uint64_t lo = ws + i < n ? a[ws + i] : 0;
+    uint64_t hi = ws + i + 1 < n ? a[ws + i + 1] : 0;
+    out[i] = bs != 0 ? (lo >> bs | hi << (64 - bs)) : lo;
+  }
+}
+
+// r = a * b kept to work_bits (floor); returns the extra binary exponent shift.
+inline auto fmul(const uint64_t* a, const uint64_t* b, uint64_t* r) noexcept
+    -> int {
+  uint64_t prod[2 * work_limbs];
+  mul(a, work_limbs, b, work_limbs, prod);
+  // Both operands are normalized, so the product's MSB is bit 638 or 639.
+  int shift = work_bits - 1 + int(prod[2 * work_limbs - 1] >> 63);
+  extract(prod, 2 * work_limbs, shift, r, work_limbs);
+  return shift;
+}
+
+// Computes base**n (n >= 0) to work_bits, truncating after each multiply, and
+// returns rexp with r * 2**rexp <= base**n (a lower approximation). Squares
+// base in place, so it is clobbered on return.
+inline auto fpow(uint64_t* base, int base_exp, int n, uint64_t* r) noexcept
+    -> int {
+  memset(r, 0, work_limbs * sizeof(*r));
+  r[work_limbs - 1] = uint64_t(1) << 63;  // 1.0
+  int rexp = 1 - work_bits;
+  while (n != 0) {
+    if ((n & 1) != 0) rexp += base_exp + fmul(r, base, r);
+    n >>= 1;
+    if (n != 0) base_exp = 2 * base_exp + fmul(base, base, base);
+  }
+  return rexp;
+}
+
+// Returns e such that m[0..result_limbs) = floor(10**x / 2**e), with m
+// normalized to result_bits (top bit set). Requires |x| <= max_exp.
+[[FMT_ZMIJ_MAYBE_UNUSED]] inline auto compute(int x, uint64_t* m) noexcept
+    -> int {
+  FMT_ASSERT(x >= -max_exp && x <= max_exp, "");
+  (void)max_exp;
+  uint64_t p[work_limbs];
+  int pe;
+  if (x >= 0) {
+    uint64_t five[work_limbs] = {};
+    five[work_limbs - 1] = uint64_t(5) << 61;  // value 5, top bit set
+    pe = fpow(five, 3 - work_bits, x, p);
+  } else {
+    uint64_t inv5[work_limbs];
+    for (auto& limb : inv5) limb = 0xccccccccccccccccu;  // floor(2**322 / 5)
+    pe = fpow(inv5, -work_bits - 2, -x, p);  // 1/5, exponent -(work_bits + 2)
+  }
+  // Truncate p to result_bits; guard bits absorb fpow rounding to exact floor.
+  for (int k = 0; k < result_limbs; ++k)
+    m[k] = p[k + (work_limbs - result_limbs)];
+  return pe + (work_limbs - result_limbs) * 64 + x;  // 10**x = 5**x * 2**x
+}
+}  // namespace pow10
+
 // Wide-significand variant for long double (see to_decimal).
 template <typename Float>
-auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t>;
+auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t> {
+  using traits = float_traits<Float>;
+  auto bits = traits::to_bits(value);
+  auto raw_exp = traits::get_exp(bits);
+  auto bin_sig = traits::get_sig(bits);
+  bool negative = traits::is_negative(bits);
+
+  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(raw_exp)) {
+    if (raw_exp != 0) return {bin_sig, nonfinite_exp, negative};
+    if (bin_sig == 0) return {0, 0, negative};
+    raw_exp = 1;
+    bin_sig = bin_sig | traits::implicit_bit;
+  }
+
+  // The smallest normal is treated as irregular, but the result is unaffected.
+  bool regular = bin_sig != 0;
+  bin_sig = bin_sig ^ traits::implicit_bit;
+  int bin_exp = int(raw_exp - traits::exp_offset);
+
+  // dec_exp = floor(bin_exp * log10(2) [+ log10(3/4) at a power of two]);
+  // scaling by 10**-dec_exp puts the ulp in [1, 10) so the shortest form is the
+  // integral part or a neighbor.
+  constexpr int64_t log10_2_sig = 20201781;   // round(log10(2) * 2**26)
+  constexpr int64_t log10_3_4_sig = 8384497;  // round(-log10(3/4) * 2**26)
+  constexpr int64_t log10_2_exp = 26;
+  int dec_exp = int((bin_exp * log10_2_sig - (regular ? 0 : log10_3_4_sig)) >>
+                    log10_2_exp);
+
+  uint64_t p10_sig[pow10::result_limbs];
+  int p10_exp = pow10::compute(-dec_exp, p10_sig);
+  // value * 10**-dec_exp = bin_sig * p10_sig / 2**shift
+  int shift = -(bin_exp + p10_exp);
+  FMT_ASSERT(shift >= 128 && shift <= 256, "");
+
+  // Scale by a power of 10 and split into integral and fractional parts.
+  uint64_t sig64[2] = {uint64_t(bin_sig), uint64_t(uint128_t(bin_sig) >> 64)};
+  uint64_t product[2 + pow10::result_limbs], scaled[4];
+  pow10::mul(sig64, 2, p10_sig, pow10::result_limbs, product);
+  pow10::extract(product, 2 + pow10::result_limbs, shift - 128, scaled, 4);
+  uint128_t integral = uint128_t(scaled[3]) << 64 | scaled[2];
+  uint128_t fractional = uint128_t(scaled[1]) << 64 | scaled[0];
+  uint64_t last_digit = uint64_t(integral % 10);
+
+  // half_ulp = floor(p10_sig / 2**(shift-123)): half a binary ulp in c units.
+  uint64_t half_ulp64[2];
+  pow10::extract(p10_sig, pow10::result_limbs, shift - 123, half_ulp64, 2);
+  uint128_t half_ulp = uint128_t(half_ulp64[1]) << 64 | half_ulp64[0];
+
+  // Based on Yaoyuan Guo's (yy) method, adapted to long double.
+  uint128_t c = uint128_t(last_digit) << 124 | fractional >> 4;
+  uint128_t half = uint128_t(1) << 127;  // fixed point 1/2
+  bool even = (uint64_t(bin_sig) & 1) == 0;
+
+  // round_up keeps all digits and rounds the significand to nearest; trim_down
+  // drops the last digit; trim_up drops it and carries to the next ten. Exact
+  // boundaries are detected by equality and broken toward an even significand.
+  bool round_up, trim_down;
+  if (regular) {
+    round_up = fractional >= half;
+    if (fractional == half) round_up = (uint64_t(integral) & 1) != 0;
+    trim_down = c <= half_ulp;
+    if (c == half_ulp) {
+      // 124-bit tie: low 64 bits break it, to even on an exact match.
+      uint64_t frac_lo = uint64_t(fractional), ulp_lo;
+      pow10::extract(p10_sig, pow10::result_limbs, shift - 127, &ulp_lo, 1);
+      trim_down = frac_lo == ulp_lo ? even : frac_lo < ulp_lo;
+    }
+  } else {
+    round_up = fractional > half;
+    uint128_t quarter_ulp = half_ulp >> 1;
+    if ((fractional >> 4) > quarter_ulp) round_up = true;
+    trim_down = c <= quarter_ulp;
+  }
+
+  // trim_up iff value + half_ulp reaches the next ten, i.e. c + half_ulp
+  // reaches ten; compared as c >= ten - half_ulp so the sum can't overflow
+  // 128 bits. A boundary (gap in {0, 1}) breaks to even, guarded by
+  // dec_exp == 0 for the exact gap == 0 case.
+  uint128_t ten = uint128_t(10) << 124;  // the next ten in c units
+  bool trim_up = c >= ten - half_ulp;    // c + half_ulp >= ten
+  uint128_t gap = ten - half_ulp - c;    // wraps large if c + half_ulp > ten
+  if (gap <= 1 && (dec_exp == 0 || gap == 1)) trim_up = even;
+
+  uint128_t dec_sig = trim_down || trim_up
+                          ? integral - last_digit + trim_up * 10
+                          : integral + round_up;
+  return {dec_sig, dec_exp, negative};
+}
 
 template <typename Float>
 auto write(char* buffer, Float value) noexcept -> char*;
@@ -4538,7 +4717,8 @@ FMT_API auto format_zmij(double value, int& precision, bool fixed,
 
 // Formats the shortest representation of a finite nonzero value as digits in
 // buf and returns the exponent of the last one.
-template <typename Float>
+template <typename Float,
+          FMT_ENABLE_IF(zmij::detail::float_traits<Float>::num_bits <= 64)>
 FMT_CONSTEXPR20 auto format_shortest(Float value, buffer<char>& buf) -> int {
   using traits = zmij::detail::float_traits<Float>;
   auto bits = traits::to_bits(value);
@@ -4560,13 +4740,63 @@ FMT_CONSTEXPR20 auto format_shortest(Float value, buffer<char>& buf) -> int {
   return dec.exp;
 }
 
+template <typename Float,
+          FMT_ENABLE_IF((zmij::detail::float_traits<Float>::num_bits > 64))>
+auto format_shortest(Float value, buffer<char>& buf) -> int {
+  auto dec = zmij::detail::to_decimal_big(value);
+  while (dec.sig % 10 == 0) {
+    zmij::detail::divmod10(dec.sig);
+    ++dec.exp;
+  }
+  char digits[40];  // A 128-bit significand has at most 39 digits.
+  char* end = digits + sizeof(digits);
+  char* first = end;
+  do {
+    *--first = static_cast<char>('0' + zmij::detail::divmod10(dec.sig));
+  } while (dec.sig != uint128_t(0));
+  buf.append(first, end);
+  return dec.exp;
+}
+
+// Formats value rounded to precision significant digits, or fractional digits
+// if fixed, as digits in buf and returns the exponent of the last one.
+template <typename Float>
+FMT_CONSTEXPR20 auto format_exact(Float value, int precision, bool fixed,
+                                  buffer<char>& buf) -> int {
+  using traits = zmij::detail::float_traits<Float>;
+  // Clamping to the exact digits doesn't change the result and avoids overflow.
+  int max_precision = fixed ? traits::exp_offset : traits::big_digits;
+  basic_memory_buffer<uint32_t, zmij::detail::float_traits<double>::big_limbs>
+      limbs;
+  limbs.try_resize(to_unsigned(traits::big_limbs));
+  // Wide types have more exact digits than a memory buffer allows when fuzzing.
+  struct digit_buffer {
+    char* data;
+    FMT_CONSTEXPR20 digit_buffer()
+        : data(allocator<char>().allocate(to_unsigned(traits::big_digits))) {}
+    FMT_CONSTEXPR20 ~digit_buffer() {
+      allocator<char>().deallocate(data, to_unsigned(traits::big_digits));
+    }
+  } digits;
+  auto dec = zmij::detail::to_decimal_big(
+      value, min_of(precision, max_precision),
+      fixed ? zmij::format::fixed : zmij::format::general, limbs.data(),
+      digits.data);
+  // Like format_zmij, throw if fixed precision plus the exponent overflows.
+  if (fixed) adjust_precision(precision, dec.lead_exp + 1);
+  buf.append(dec.digits, dec.digits + dec.num_digits);
+  return dec.lead_exp - dec.num_digits + 1;
+}
+
 template <typename Float>
 FMT_CONSTEXPR20 auto format_float(Float value, int precision,
                                   const format_specs& specs, bool binary32,
                                   buffer<char>& buf) -> int {
   // float is passed as double to reduce the number of instantiations.
   static_assert(!std::is_same<Float, float>::value, "");
-  auto converted_value = convert_float(value);
+  // IBM double-double isn't IEEE 754, so it is formatted as double.
+  using ieee_float =
+      conditional_t<is_double_double<Float>::value, double, Float>;
 
   const bool fixed = specs.type() == presentation_type::fixed;
   if (value == 0) {
@@ -4580,46 +4810,15 @@ FMT_CONSTEXPR20 auto format_float(Float value, int precision,
   }
 
   int exp = 0;
-  bool use_dragon = true;
-  unsigned dragon_flags = 0;
-  if (is_fast_float<Float>() && precision < 0) {
-    // The shortest representation in constant evaluation. At runtime, write
-    // uses to_decimal instead.
+  if (precision < 0) {
     exp = binary32 ? format_shortest(static_cast<float>(value), buf)
-                   : format_shortest(static_cast<double>(value), buf);
-    use_dragon = false;
-  } else if (!is_fast_float<Float>() || is_constant_evaluated()) {
-    const auto inv_log2_10 = 0.3010299956639812;  // 1 / log2(10)
-    const auto f = basic_fp<uint128_t>(converted_value);
-    // Compute exp, an approximate power of 10, such that
-    //   10^(exp - 1) <= value < 10^exp or 10^exp <= value < 10^(exp + 1).
-    // This is based on log10(value) == log2(value) / log2(10) and approximation
-    // of log2(value) by e + num_fraction_bits idea from double-conversion.
-    auto e = (f.e + count_digits<1>(f.f) - 1) * inv_log2_10 - 1e-10;
-    exp = static_cast<int>(e);
-    if (e > exp) ++exp;  // Compute ceil.
-    dragon_flags = dragon::fixup;
+                   : format_shortest(static_cast<ieee_float>(value), buf);
   } else {
-    use_dragon =
-        !format_zmij(static_cast<double>(value), precision, fixed, buf, exp);
-  }
-  if (use_dragon) {
-    auto f = basic_fp<uint128_t>();
-    bool is_predecessor_closer = binary32 ? f.assign(static_cast<float>(value))
-                                          : f.assign(converted_value);
-    if (is_predecessor_closer) dragon_flags |= dragon::predecessor_closer;
-    if (fixed) dragon_flags |= dragon::fixed;
-    // Keep the fast double path's significant-digit limit.
-    int max_precision = 767;
-    if ((dragon_flags & dragon::fixup) != 0) {
-      // Before fixup, fixed precision counts fractional places rather than
-      // significant digits. f * 2^e has at most max(-e, 0) fractional places,
-      // and its significant digits are bounded by |e| + the bit length of f.
-      max_precision = fixed ? (f.e < 0 ? -f.e : 0)
-                            : count_digits<1>(f.f) + (f.e < 0 ? -f.e : f.e);
-    }
-    precision = min_of(precision, max_precision);
-    format_dragon(f, dragon_flags, precision, buf, exp);
+    // format_zmij converts a fixed precision to significant digits.
+    int num_digits = precision;
+    if (!is_fast_float<Float>() || is_constant_evaluated() ||
+        !format_zmij(static_cast<double>(value), num_digits, fixed, buf, exp))
+      exp = format_exact(static_cast<ieee_float>(value), precision, fixed, buf);
   }
   if (!fixed && !specs.alt()) {
     // Remove trailing zeros.

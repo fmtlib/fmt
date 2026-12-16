@@ -118,15 +118,22 @@ def sub(text, old, new):
     return text.replace(old, new)
 
 
-def cut(text, begin, end):
-    """Removes text from begin, which must occur once, through the next end."""
+def take(text, begin, end):
+    """Removes text from begin, which must occur once, through the next end, and
+    returns the rest and the removed part."""
     i = text.find(begin)
     if i < 0 or text.find(begin, i + 1) >= 0:
         sys.exit(f'{begin[:60]!r} must occur once')
     j = text.find(end, i)
     if j < 0:
         sys.exit(f'{end[:60]!r} not found after {begin[:60]!r}')
-    return text[:i] + text[j + len(end):]
+    j += len(end)
+    return text[:i] + text[j:], text[i:j]
+
+
+def cut(text, begin, end):
+    """Removes text from begin, which must occur once, through the next end."""
+    return take(text, begin, end)[0]
 
 
 def read(filename):
@@ -316,6 +323,18 @@ def generate(zmij_dir):
     cc = sub(cc, '\nalignas(64) constexpr data static_data = {};\n',
              '\nalignas(64) FMT_INLINE_VARIABLE constexpr data static_data '
              '= {};\n')
+    # fmt formats long double and __float128 in its headers, so to_decimal_big
+    # and the powers of 10 it computes move to the format.h block.
+    cc, pow10 = take(cc, '// Computes a power of ten on the fly',
+                     '}  // namespace pow10\n')
+    cc, big = take(cc, 'template <typename Float>\n'
+                   'auto to_decimal_big(Float value) noexcept '
+                   '-> dec_fp<uint128_t> {\n', '\n}\n')
+    h = sub(h, '// Wide-significand variant for long double (see to_decimal).\n'
+            'template <typename Float>\n'
+            'auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t>;\n',
+            pow10 + '\n// Wide-significand variant for long double (see '
+            'to_decimal).\n' + big)
     # Users can override FMT_ASSERT but not assert.
     assert_re = re.compile(r'\bassert\((.*)\);$', re.M)
     h = assert_re.sub(r'FMT_ASSERT(\1, "");', h)
