@@ -305,7 +305,7 @@ void vlog(const char* file, int line,
 template <typename... T>
 void log(const char* file, int line,
          fmt::format_string<T...> fmt, T&&... args) {
-  vlog(file, line, fmt, fmt::make_format_args(args...));
+  vlog(file, line, fmt.get(), fmt::make_format_args(args...));
 }
 
 #define MY_LOG(fmt, ...) log(__FILE__, __LINE__, fmt, __VA_ARGS__)
