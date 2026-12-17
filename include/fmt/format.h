@@ -4550,8 +4550,7 @@ FMT_CONSTEXPR20 auto format_float(Float value, int precision,
       buf.push_back('0');
       return 0;
     }
-    buf.try_resize(to_unsigned(precision));
-    fill_n(buf.data(), precision, '0');
+    buf.push_back('0');
     return -precision;
   }
 
