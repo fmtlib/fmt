@@ -2670,8 +2670,68 @@ template <> inline auto decimal_point(locale_ref loc) -> wchar_t {
   return decimal_point_impl<wchar_t>(loc);
 }
 
+#if FMT_USE_LOCALE
+// char16_t and char32_t codecvts are broken in MSVC (linkage errors) and
+// gcc-4. The _GLIBCXX_USE_DUAL_ABI macro is always defined in libstdc++ from
+// gcc-5 and newer.
+#  if FMT_MSC_VERSION != 0 ||  \
+      (defined(__GLIBCXX__) && \
+       (!defined(_GLIBCXX_USE_DUAL_ABI) || _GLIBCXX_USE_DUAL_ABI == 0))
+#    define FMT_USE_UTF_CODECVT 0
+#  else
+#    define FMT_USE_UTF_CODECVT 1
+#  endif
+
+// Converts `in` from the encoding of the locale to `CodeUnit`s and appends
+// them to `out`. Returns false if the conversion fails.
+template <typename CodeUnit>
+FMT_API auto write_codecvt(buffer<CodeUnit>& out, string_view in,
+                           locale_ref loc) -> bool;
+
+// Writes `in`, which is in the encoding of the locale, to `buf` converting it
+// to UTF-8 if the literal encoding is UTF-8 and the locale is not the classic
+// one (LWG 4090). Returns false if the conversion fails.
+FMT_API auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
+    -> bool;
+
+template <typename Char>
+FMT_API auto bool_name_impl(bool value, locale_ref loc)
+    -> std::basic_string<Char>;
+// Only char and wchar_t Boolean names are localized.
+template <typename Char>
+inline auto bool_name(bool value, locale_ref) -> std::basic_string<Char> {
+  auto name = string_view(value ? "true" : "false");
+  return {name.begin(), name.end()};
+}
+template <>
+inline auto bool_name<char>(bool value, locale_ref loc) -> std::string {
+  FMT_INDETERMINATE auto buf = memory_buffer();
+  if (!write_encoded(buf, bool_name_impl<char>(value, loc), loc))
+    FMT_THROW(format_error("failed to format bool"));
+  return {buf.data(), buf.size()};
+}
+template <>
+inline auto bool_name<wchar_t>(bool value, locale_ref loc) -> std::wstring {
+  return bool_name_impl<wchar_t>(value, loc);
+}
+#endif
+
 #ifndef FMT_HEADER_ONLY
 FMT_BEGIN_EXPORT
+#  if FMT_USE_LOCALE
+extern template FMT_API auto write_codecvt(buffer<wchar_t>&, string_view,
+                                           locale_ref) -> bool;
+#    if FMT_USE_UTF_CODECVT
+extern template FMT_API auto write_codecvt(buffer<char16_t>&, string_view,
+                                           locale_ref) -> bool;
+extern template FMT_API auto write_codecvt(buffer<char32_t>&, string_view,
+                                           locale_ref) -> bool;
+#    endif
+extern template FMT_API auto bool_name_impl<char>(bool, locale_ref)
+    -> std::string;
+extern template FMT_API auto bool_name_impl<wchar_t>(bool, locale_ref)
+    -> std::wstring;
+#  endif
 extern template FMT_API auto thousands_sep_impl<char>(locale_ref)
     -> thousands_sep_result<char>;
 extern template FMT_API auto thousands_sep_impl<wchar_t>(locale_ref)
@@ -4778,11 +4838,17 @@ FMT_CONSTEXPR auto write(OutputIt out, T value) -> OutputIt {
 template <typename Char, typename OutputIt, typename T,
           FMT_ENABLE_IF(std::is_same<T, bool>::value)>
 FMT_CONSTEXPR auto write(OutputIt out, T value, const format_specs& specs = {},
-                         locale_ref = {}) -> OutputIt {
-  return specs.type() != presentation_type::none &&
-                 specs.type() != presentation_type::string
-             ? write<Char>(out, value ? 1 : 0, specs, {})
-             : write_bytes<Char>(out, value ? "true" : "false", specs);
+                         locale_ref loc = {}) -> OutputIt {
+  if (specs.type() != presentation_type::none &&
+      specs.type() != presentation_type::string)
+    return write<Char>(out, value ? 1 : 0, specs, {});
+#if FMT_USE_LOCALE
+  if (specs.localized())
+    return write<Char>(
+        out, basic_string_view<Char>(bool_name<Char>(value, loc)), specs);
+#endif
+  ignore_unused(loc);
+  return write_bytes<Char>(out, value ? "true" : "false", specs);
 }
 
 template <typename Char, typename OutputIt>

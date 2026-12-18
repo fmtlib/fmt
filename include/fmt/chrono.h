@@ -312,49 +312,19 @@ inline auto get_classic_locale() -> const std::locale& {
   return locale;
 }
 
-template <typename CodeUnit, size_t SIZE>
-void write_codecvt(basic_memory_buffer<CodeUnit, SIZE>& out, string_view in,
-                   const std::locale& loc) {
-  FMT_PRAGMA_CLANG(diagnostic push)
-  FMT_PRAGMA_CLANG(diagnostic ignored "-Wdeprecated")
-  auto& f = std::use_facet<std::codecvt<CodeUnit, char, std::mbstate_t>>(loc);
-  FMT_PRAGMA_CLANG(diagnostic pop)
-  auto mb = std::mbstate_t();
-  const char* from_next = nullptr;
-  out.reserve(in.size());
-  CodeUnit* end = nullptr;
-  auto result = f.in(mb, in.begin(), in.end(), from_next, out.data(),
-                     out.data() + out.capacity(), end);
-  if (result != std::codecvt_base::ok)
-    FMT_THROW(format_error("failed to format time"));
-  out.resize(to_unsigned(end - out.data()));
-}
-
 template <typename OutputIt>
 auto write_encoded_tm_str(OutputIt out, string_view in, const std::locale& loc)
     -> OutputIt {
+#if FMT_USE_LOCALE
   if (detail::use_utf8 && loc != get_classic_locale()) {
-    // char16_t and char32_t codecvts are broken in MSVC (linkage errors) and
-    // gcc-4.
-#if FMT_MSC_VERSION != 0 ||  \
-    (defined(__GLIBCXX__) && \
-     (!defined(_GLIBCXX_USE_DUAL_ABI) || _GLIBCXX_USE_DUAL_ABI == 0))
-    // The _GLIBCXX_USE_DUAL_ABI macro is always defined in libstdc++ from gcc-5
-    // and newer.
-    using code_unit = wchar_t;
-#else
-    using code_unit = char32_t;
-#endif
-
-    FMT_INDETERMINATE auto unit = basic_memory_buffer<code_unit, 32>();
-    write_codecvt(unit, in, loc);
-    // In UTF-8 is used one to four one-byte code units.
-    FMT_INDETERMINATE auto u =
-        to_utf8<code_unit, basic_memory_buffer<char, 32 * 4>>();
-    if (!u.convert({unit.data(), unit.size()}))
+    FMT_INDETERMINATE buffer_t<char, OutputIt> buf = get_buffer<char>(out);
+    if (!write_encoded(buf, in, loc))
       FMT_THROW(format_error("failed to format time"));
-    return copy<char>(u.c_str(), u.c_str() + u.size(), out);
+    return get_iterator(buf, out);
   }
+#else
+  ignore_unused(loc);
+#endif
   return copy<char>(in.data(), in.data() + in.size(), out);
 }
 
@@ -363,7 +333,8 @@ template <typename Char, typename OutputIt,
 auto write_tm_str(OutputIt out, string_view sv, const std::locale& loc)
     -> OutputIt {
   FMT_INDETERMINATE auto unit = basic_memory_buffer<Char, 32>();
-  write_codecvt(unit, sv, loc);
+  if (!write_codecvt(unit, sv, loc))
+    FMT_THROW(format_error("failed to format time"));
   return copy<Char>(unit.data(), unit.data() + unit.size(), out);
 }
 
