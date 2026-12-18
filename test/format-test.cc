@@ -1856,6 +1856,7 @@ TEST(format_test, format_nan) {
   EXPECT_EQ(fmt::format("{:^7}", nan), "  nan  ");
   EXPECT_EQ(fmt::format("{:>7}", nan), "    nan");
   EXPECT_EQ(fmt::format("{:7}", nan), "    nan");
+  EXPECT_EQ(fmt::format("{:0<7}", nan), "nan0000");
 }
 
 TEST(format_test, format_infinity) {
@@ -1874,6 +1875,8 @@ TEST(format_test, format_infinity) {
   EXPECT_EQ(fmt::format("{:^7}", inf), "  inf  ");
   EXPECT_EQ(fmt::format("{:>7}", inf), "    inf");
   EXPECT_EQ(fmt::format("{:7}", inf), "    inf");
+  EXPECT_EQ(fmt::format("{:0^7}", inf), "00inf00");
+  EXPECT_EQ(fmt::format("{:0>+7}", inf), "000+inf");
 }
 
 TEST(format_test, format_long_double) {
