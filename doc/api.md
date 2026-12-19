@@ -668,6 +668,26 @@ width only:
 Like `fmt::as_identifiers`, this requires C++26 reflection and annotations
 (see [Enum Formatting](#enum-api)) and is only available for `char`.
 
+Instantiating the formatter evaluates reflection code, which is relatively slow
+to compile. If an annotated class is declared in a module, its formatter can be
+instantiated once in that module rather than in every translation unit that
+formats the class, by using it in an inline function:
+
+    export module geometry;
+    import std;
+    import fmt;
+
+    export struct [[=fmt::as_members]] point { int x; int y; };
+
+    // Instantiates the formatter here so that importers reuse it.
+    inline void instantiate_formatter(const point& p) {
+      (void)fmt::format("{}", p);
+    }
+
+The function doesn't need to be exported or called. It must be `inline`: GCC
+only makes the instantiations of inline function bodies available to
+importers.
+
 <a id="compile-api"></a>
 ## Compile-Time Support
 
