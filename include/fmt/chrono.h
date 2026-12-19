@@ -836,105 +836,98 @@ FMT_CONSTEXPR auto parse_chrono_format(const Char* begin, const Char* end,
   return ptr;
 }
 
-template <typename Derived> struct null_chrono_spec_handler {
-  FMT_CONSTEXPR void unsupported() {
-    static_cast<Derived*>(this)->unsupported();
-  }
-  FMT_CONSTEXPR void on_year(numeric_system, pad_type) { unsupported(); }
-  FMT_CONSTEXPR void on_short_year(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_offset_year() { unsupported(); }
-  FMT_CONSTEXPR void on_century(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_iso_week_based_year() { unsupported(); }
-  FMT_CONSTEXPR void on_iso_week_based_short_year() { unsupported(); }
-  FMT_CONSTEXPR void on_abbr_weekday() { unsupported(); }
-  FMT_CONSTEXPR void on_full_weekday() { unsupported(); }
-  FMT_CONSTEXPR void on_dec0_weekday(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_dec1_weekday(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_abbr_month() { unsupported(); }
-  FMT_CONSTEXPR void on_full_month() { unsupported(); }
-  FMT_CONSTEXPR void on_dec_month(numeric_system, pad_type) { unsupported(); }
-  FMT_CONSTEXPR void on_dec0_week_of_year(numeric_system, pad_type) {
-    unsupported();
-  }
-  FMT_CONSTEXPR void on_dec1_week_of_year(numeric_system, pad_type) {
-    unsupported();
-  }
-  FMT_CONSTEXPR void on_iso_week_of_year(numeric_system, pad_type) {
-    unsupported();
-  }
-  FMT_CONSTEXPR void on_day_of_year(pad_type) { unsupported(); }
-  FMT_CONSTEXPR void on_day_of_month(numeric_system, pad_type) {
-    unsupported();
-  }
-  FMT_CONSTEXPR void on_24_hour(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_12_hour(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_minute(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_second(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_datetime(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_loc_date(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_loc_time(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_us_date() { unsupported(); }
-  FMT_CONSTEXPR void on_iso_date() { unsupported(); }
-  FMT_CONSTEXPR void on_12_hour_time() { unsupported(); }
-  FMT_CONSTEXPR void on_24_hour_time() { unsupported(); }
-  FMT_CONSTEXPR void on_iso_time() { unsupported(); }
-  FMT_CONSTEXPR void on_am_pm() { unsupported(); }
-  FMT_CONSTEXPR void on_duration_value() { unsupported(); }
-  FMT_CONSTEXPR void on_duration_unit() { unsupported(); }
-  FMT_CONSTEXPR void on_utc_offset(numeric_system) { unsupported(); }
-  FMT_CONSTEXPR void on_tz_name() { unsupported(); }
+enum class chrono_field {
+  year = 1,
+  month = 2,
+  day = 4,
+  weekday = 8,
+  time = 16,
+  zone = 32,
+  duration = 64,
+  date = year | month | day | weekday,
+  datetime = date | time,
+  zoned_datetime = datetime | zone
 };
 
-class tm_format_checker : public null_chrono_spec_handler<tm_format_checker> {
- private:
-  bool has_timezone_ = false;
+template <typename Derived> struct null_chrono_spec_handler {
+  using field = chrono_field;
 
- public:
-  constexpr explicit tm_format_checker(bool has_timezone)
-      : has_timezone_(has_timezone) {}
-
-  FMT_NORETURN inline void unsupported() {
-    FMT_THROW(format_error("no format"));
+  FMT_CONSTEXPR void require(field f) {
+    static_cast<Derived*>(this)->require(f);
   }
 
   template <typename Char>
   FMT_CONSTEXPR void on_text(const Char*, const Char*) {}
-  FMT_CONSTEXPR void on_year(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_short_year(numeric_system) {}
-  FMT_CONSTEXPR void on_offset_year() {}
-  FMT_CONSTEXPR void on_century(numeric_system) {}
-  FMT_CONSTEXPR void on_iso_week_based_year() {}
-  FMT_CONSTEXPR void on_iso_week_based_short_year() {}
-  FMT_CONSTEXPR void on_abbr_weekday() {}
-  FMT_CONSTEXPR void on_full_weekday() {}
-  FMT_CONSTEXPR void on_dec0_weekday(numeric_system) {}
-  FMT_CONSTEXPR void on_dec1_weekday(numeric_system) {}
-  FMT_CONSTEXPR void on_abbr_month() {}
-  FMT_CONSTEXPR void on_full_month() {}
-  FMT_CONSTEXPR void on_dec_month(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_dec0_week_of_year(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_dec1_week_of_year(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_iso_week_of_year(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_day_of_year(pad_type) {}
-  FMT_CONSTEXPR void on_day_of_month(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_24_hour(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_12_hour(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_minute(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_second(numeric_system, pad_type) {}
-  FMT_CONSTEXPR void on_datetime(numeric_system) {}
-  FMT_CONSTEXPR void on_loc_date(numeric_system) {}
-  FMT_CONSTEXPR void on_loc_time(numeric_system) {}
-  FMT_CONSTEXPR void on_us_date() {}
-  FMT_CONSTEXPR void on_iso_date() {}
-  FMT_CONSTEXPR void on_12_hour_time() {}
-  FMT_CONSTEXPR void on_24_hour_time() {}
-  FMT_CONSTEXPR void on_iso_time() {}
-  FMT_CONSTEXPR void on_am_pm() {}
-  FMT_CONSTEXPR void on_utc_offset(numeric_system) {
-    if (!has_timezone_) FMT_THROW(format_error("no timezone"));
+  FMT_CONSTEXPR void on_year(numeric_system, pad_type) { require(field::year); }
+  FMT_CONSTEXPR void on_short_year(numeric_system) { require(field::year); }
+  FMT_CONSTEXPR void on_offset_year() { require(field::year); }
+  FMT_CONSTEXPR void on_century(numeric_system) { require(field::year); }
+  FMT_CONSTEXPR void on_iso_week_based_year() { require(field::date); }
+  FMT_CONSTEXPR void on_iso_week_based_short_year() { require(field::date); }
+  FMT_CONSTEXPR void on_abbr_weekday() { require(field::weekday); }
+  FMT_CONSTEXPR void on_full_weekday() { require(field::weekday); }
+  FMT_CONSTEXPR void on_dec0_weekday(numeric_system) {
+    require(field::weekday);
   }
-  FMT_CONSTEXPR void on_tz_name() {
-    if (!has_timezone_) FMT_THROW(format_error("no timezone"));
+  FMT_CONSTEXPR void on_dec1_weekday(numeric_system) {
+    require(field::weekday);
+  }
+  FMT_CONSTEXPR void on_abbr_month() { require(field::month); }
+  FMT_CONSTEXPR void on_full_month() { require(field::month); }
+  FMT_CONSTEXPR void on_dec_month(numeric_system, pad_type) {
+    require(field::month);
+  }
+  FMT_CONSTEXPR void on_dec0_week_of_year(numeric_system, pad_type) {
+    require(field::date);
+  }
+  FMT_CONSTEXPR void on_dec1_week_of_year(numeric_system, pad_type) {
+    require(field::date);
+  }
+  FMT_CONSTEXPR void on_iso_week_of_year(numeric_system, pad_type) {
+    require(field::date);
+  }
+  FMT_CONSTEXPR void on_day_of_year(pad_type) { require(field::date); }
+  FMT_CONSTEXPR void on_day_of_month(numeric_system, pad_type) {
+    require(field::day);
+  }
+  FMT_CONSTEXPR void on_24_hour(numeric_system, pad_type) {
+    require(field::time);
+  }
+  FMT_CONSTEXPR void on_12_hour(numeric_system, pad_type) {
+    require(field::time);
+  }
+  FMT_CONSTEXPR void on_minute(numeric_system, pad_type) {
+    require(field::time);
+  }
+  FMT_CONSTEXPR void on_second(numeric_system, pad_type) {
+    require(field::time);
+  }
+  FMT_CONSTEXPR void on_datetime(numeric_system) { require(field::datetime); }
+  FMT_CONSTEXPR void on_loc_date(numeric_system) { require(field::date); }
+  FMT_CONSTEXPR void on_loc_time(numeric_system) { require(field::time); }
+  FMT_CONSTEXPR void on_us_date() { require(field::date); }
+  FMT_CONSTEXPR void on_iso_date() { require(field::date); }
+  FMT_CONSTEXPR void on_12_hour_time() { require(field::time); }
+  FMT_CONSTEXPR void on_24_hour_time() { require(field::time); }
+  FMT_CONSTEXPR void on_iso_time() { require(field::time); }
+  FMT_CONSTEXPR void on_am_pm() { require(field::time); }
+  FMT_CONSTEXPR void on_duration_value() { require(field::duration); }
+  FMT_CONSTEXPR void on_duration_unit() { require(field::duration); }
+  FMT_CONSTEXPR void on_utc_offset(numeric_system) { require(field::zone); }
+  FMT_CONSTEXPR void on_tz_name() { require(field::zone); }
+};
+
+class tm_format_checker : public null_chrono_spec_handler<tm_format_checker> {
+ private:
+  chrono_field fields_;
+
+ public:
+  constexpr explicit tm_format_checker(chrono_field fields) : fields_(fields) {}
+
+  FMT_CONSTEXPR void require(chrono_field f) const {
+    if ((underlying(fields_) & underlying(f)) != underlying(f))
+      FMT_THROW(
+          format_error(f == chrono_field::zone ? "no timezone" : "no format"));
   }
 };
 
@@ -1546,10 +1539,9 @@ class tm_writer {
 struct chrono_format_checker : null_chrono_spec_handler<chrono_format_checker> {
   bool has_precision_integral = false;
 
-  FMT_NORETURN inline void unsupported() { FMT_THROW(format_error("no date")); }
-
-  template <typename Char>
-  FMT_CONSTEXPR void on_text(const Char*, const Char*) {}
+  FMT_NORETURN inline void require(chrono_field) {
+    FMT_THROW(format_error("no date"));
+  }
   FMT_CONSTEXPR void on_day_of_year(pad_type) {}
   FMT_CONSTEXPR void on_24_hour(numeric_system, pad_type) {}
   FMT_CONSTEXPR void on_12_hour(numeric_system, pad_type) {}
@@ -1953,7 +1945,9 @@ struct formatter<weekday, Char> : private formatter<std::tm, Char> {
     this->set_format(detail::string_literal<Char, '%', 'a'>());
     auto it = ctx.begin(), end = ctx.end();
     use_tm_formatter_ = it != end && *it != '}';
-    return use_tm_formatter_ ? formatter<std::tm, Char>::parse(ctx) : it;
+    return use_tm_formatter_
+               ? this->do_parse(ctx, detail::chrono_field::weekday)
+               : it;
   }
 
   template <typename FormatContext>
@@ -1978,7 +1972,8 @@ struct formatter<day, Char> : private formatter<std::tm, Char> {
     this->set_format(detail::string_literal<Char, '%', 'd'>());
     auto it = ctx.begin(), end = ctx.end();
     use_tm_formatter_ = it != end && *it != '}';
-    return use_tm_formatter_ ? formatter<std::tm, Char>::parse(ctx) : it;
+    return use_tm_formatter_ ? this->do_parse(ctx, detail::chrono_field::day)
+                             : it;
   }
 
   template <typename FormatContext>
@@ -2003,7 +1998,8 @@ struct formatter<month, Char> : private formatter<std::tm, Char> {
     this->set_format(detail::string_literal<Char, '%', 'b'>());
     auto it = ctx.begin(), end = ctx.end();
     use_tm_formatter_ = it != end && *it != '}';
-    return use_tm_formatter_ ? formatter<std::tm, Char>::parse(ctx) : it;
+    return use_tm_formatter_ ? this->do_parse(ctx, detail::chrono_field::month)
+                             : it;
   }
 
   template <typename FormatContext>
@@ -2028,7 +2024,8 @@ struct formatter<year, Char> : private formatter<std::tm, Char> {
     this->set_format(detail::string_literal<Char, '%', 'Y'>());
     auto it = ctx.begin(), end = ctx.end();
     use_tm_formatter_ = it != end && *it != '}';
-    return use_tm_formatter_ ? formatter<std::tm, Char>::parse(ctx) : it;
+    return use_tm_formatter_ ? this->do_parse(ctx, detail::chrono_field::year)
+                             : it;
   }
 
   template <typename FormatContext>
@@ -2053,7 +2050,8 @@ struct formatter<year_month_day, Char> : private formatter<std::tm, Char> {
     this->set_format(detail::string_literal<Char, '%', 'F'>());
     auto it = ctx.begin(), end = ctx.end();
     use_tm_formatter_ = it != end && *it != '}';
-    return use_tm_formatter_ ? formatter<std::tm, Char>::parse(ctx) : it;
+    return use_tm_formatter_ ? this->do_parse(ctx, detail::chrono_field::date)
+                             : it;
   }
 
   template <typename FormatContext>
@@ -2156,8 +2154,8 @@ template <typename Char> struct formatter<std::tm, Char> {
  protected:
   FMT_CONSTEXPR void set_format(basic_string_view<Char> fmt) { fmt_ = fmt; }
 
-  FMT_CONSTEXPR auto do_parse(parse_context<Char>& ctx, bool has_timezone)
-      -> const Char* {
+  FMT_CONSTEXPR auto do_parse(parse_context<Char>& ctx,
+                              detail::chrono_field fields) -> const Char* {
     auto it = ctx.begin(), end = ctx.end();
     if (it == end || *it == '}') return it;
 
@@ -2175,8 +2173,8 @@ template <typename Char> struct formatter<std::tm, Char> {
       ++it;
     }
 
-    end = detail::parse_chrono_format(it, end,
-                                      detail::tm_format_checker(has_timezone));
+    end =
+        detail::parse_chrono_format(it, end, detail::tm_format_checker(fields));
     // Replace the default format string only if the new spec is not empty.
     if (end != it) fmt_ = {it, detail::to_unsigned(end - it)};
     return end;
@@ -2200,7 +2198,10 @@ template <typename Char> struct formatter<std::tm, Char> {
 
  public:
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
-    return do_parse(ctx, detail::has_tm_gmtoff<std::tm>::value);
+    using field = detail::chrono_field;
+    return do_parse(ctx, detail::has_tm_gmtoff<std::tm>::value
+                             ? field::zoned_datetime
+                             : field::datetime);
   }
 
   template <typename FormatContext>
@@ -2214,7 +2215,7 @@ template <typename Char> struct formatter<std::tm, Char> {
 template <typename Char, typename Duration>
 struct formatter<sys_time<Duration>, Char> : private formatter<std::tm, Char> {
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
-    return this->do_parse(ctx, true);
+    return this->do_parse(ctx, detail::chrono_field::zoned_datetime);
   }
 
   template <typename FormatContext>
@@ -2259,7 +2260,7 @@ template <typename Duration, typename Char>
 struct formatter<local_time<Duration>, Char>
     : private formatter<std::tm, Char> {
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
-    return this->do_parse(ctx, false);
+    return this->do_parse(ctx, detail::chrono_field::datetime);
   }
 
   template <typename FormatContext>
