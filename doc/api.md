@@ -10,6 +10,7 @@ The {fmt} library API consists of the following components:
 - [`fmt/chrono.h`](#chrono-api): date and time formatting
 - [`fmt/std.h`](#std-api): formatters for standard library types
 - [`fmt/enum.h`](#enum-api): formatting of annotated enums
+- [`fmt/struct.h`](#struct-api): formatting of annotated structs
 - [`fmt/compile.h`](#compile-api): format string compilation
 - [`fmt/color.h`](#color-api): terminal colors and text styles
 - [`fmt/os.h`](#os-api): system APIs
@@ -615,6 +616,51 @@ It can also be defined by the user to disable the use of reflection.
 When {fmt} is built as a module, reflection support is detected when the module
 itself is compiled, so this API is only available to importers if the module was
 built with reflection enabled.
+
+<a id="struct-api"></a>
+## Struct Formatting
+
+`fmt/struct.h` provides formatting of classes annotated with
+`fmt::as_members`. Such a class is formatted as its name followed by its
+non-static data members and their values in braces:
+
+    #include <fmt/struct.h>
+
+    struct [[=fmt::as_members]] point { int x; int y; };
+
+    fmt::print("{}", point{1, 2});
+    // Output: point{x: 1, y: 2}
+
+This representation is intended for debugging and logging, not for parsing or
+serialization: its details, such as the names of template specializations, may
+vary between compilers and {fmt} versions. It is also deliberately basic: output
+meant for end users typically needs finer control over which members are shown,
+their order and how each is formatted, which is better served by a `formatter`
+specialization, see [Formatting User-Defined Types](#udt).
+
+Members are formatted like elements of a tuple, i.e. using the debug format if
+they support it, so strings and characters are quoted and escaped:
+
+    struct [[=fmt::as_members]] person { std::string name; int age; };
+
+    fmt::print("{}", person{"Ann", 42});
+    // Output: person{name: "Ann", age: 42}
+
+All non-static data members are included regardless of their access, except
+unnamed bit-fields. Members of base classes come first, in the order of the
+base class declarations. A class is only formattable if all its members are,
+so formatting a member that is a range, for example, requires including
+`fmt/ranges.h`. The name of a template specialization is an
+implementation-defined representation of the type, such as `box<int>`.
+
+The format specification of the whole struct consists of fill, alignment and
+width only:
+
+    fmt::print("[{:>20}]", point{1, 2});
+    // Output: [   point{x: 1, y: 2}]
+
+Like `fmt::as_identifiers`, this requires C++26 reflection and annotations
+(see [Enum Formatting](#enum-api)) and is only available for `char`.
 
 <a id="compile-api"></a>
 ## Compile-Time Support
