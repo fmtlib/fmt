@@ -798,12 +798,7 @@ template <typename T, typename Char> struct formatter<std::complex<T>, Char> {
   auto format(const std::complex<T>& c, FormatContext& ctx) const
       -> decltype(ctx.out()) {
     auto specs = specs_;
-    if (specs.dynamic()) {
-      detail::handle_dynamic_spec(specs.dynamic_width(), specs.width,
-                                  specs.width_ref, ctx);
-      detail::handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                                  specs.precision_ref, ctx);
-    }
+    if (specs.dynamic()) detail::handle_dynamic_specs(specs, ctx);
 
     if (specs.width == 0) return do_format(c, specs, ctx, ctx.out());
     FMT_INDETERMINATE auto buf = basic_memory_buffer<Char>();

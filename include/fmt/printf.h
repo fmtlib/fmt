@@ -297,7 +297,7 @@ class printf_arg_formatter : public arg_formatter<Char> {
       size = min_of(size, static_cast<size_t>(this->specs.precision));
     const Char* data = value.data();
     write_padded<Char>(this->out, this->specs, size,
-                       [=](reserve_iterator<basic_appender<Char>> it) {
+                       [=](basic_appender<Char> it) {
                          return copy<Char>(data, data + size, it);
                        });
   }

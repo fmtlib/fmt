@@ -268,10 +268,6 @@ class uint128 {
       -> uint128 {
     return {lhs.hi | rhs.hi, lhs.lo | rhs.lo};
   }
-  friend constexpr auto operator^(uint128 lhs, uint128 rhs) noexcept
-      -> uint128 {
-    return {lhs.hi ^ rhs.hi, lhs.lo ^ rhs.lo};
-  }
   friend constexpr auto operator+(uint128 lhs, uint128 rhs) noexcept
       -> uint128 {
     return {lhs.hi + rhs.hi + (lhs.lo + rhs.lo < lhs.lo), lhs.lo + rhs.lo};
@@ -303,15 +299,8 @@ class uint128 {
   FMT_CONSTEXPR auto operator>>=(int s) noexcept -> uint128& {
     return *this = *this >> s;
   }
-  FMT_CONSTEXPR auto operator&=(uint128 n) noexcept -> uint128& {
-    return *this = *this & n;
-  }
   FMT_CONSTEXPR auto operator+=(uint128 n) noexcept -> uint128& {
     return *this = *this + n;
-  }
-  FMT_CONSTEXPR auto operator++() noexcept -> uint128& {
-    if (++lo == 0) ++hi;
-    return *this;
   }
 };
 
@@ -343,20 +332,6 @@ FMT_END_NAMESPACE
 #ifndef FMT_MODULE
 #  include <float.h>   // DBL_MANT_DIG, LDBL_MANT_DIG
 #  include <stddef.h>  // size_t
-#  include <stdint.h>  // uint64_t
-#  include <stdlib.h>  // malloc, free
-#  include <string.h>  // memcpy
-
-#  include <limits>       // std::numeric_limits
-#  include <type_traits>  // std::conditional
-#endif
-
-#if FMT_CPLUSPLUS >= 202002L && !defined(FMT_MODULE)
-#  include <bit>  // std::bit_cast
-#endif
-
-#if defined(_MSC_VER) && !defined(FMT_MODULE)
-#  include <intrin.h>  // __lzcnt64/_umul128/__umulh
 #endif
 
 #ifndef FMT_ZMIJ_USE_BUILTINS
@@ -1563,21 +1538,6 @@ FMT_INLINE void assume(bool condition) {
 }
 
 // Attempts to reserve space for n extra characters in the output range.
-// Returns a pointer to the reserved range or a reference to it.
-template <typename OutputIt,
-          FMT_ENABLE_IF(is_back_insert_iterator<OutputIt>::value&&
-                            is_contiguous<typename OutputIt::container>::value)>
-#if FMT_CLANG_VERSION >= 307 && !FMT_ICC_VERSION
-__attribute__((no_sanitize("undefined")))
-#endif
-FMT_CONSTEXPR20 inline auto reserve(OutputIt it, size_t n) ->
-    typename OutputIt::value_type* {
-  auto& c = get_container(it);
-  size_t size = c.size();
-  c.resize(size + n);
-  return &c[size];
-}
-
 template <typename T>
 FMT_CONSTEXPR20 inline auto reserve(basic_appender<T> it, size_t n)
     -> basic_appender<T> {
@@ -1590,10 +1550,6 @@ template <typename Iterator>
 constexpr auto reserve(Iterator& it, size_t) -> Iterator& {
   return it;
 }
-
-template <typename OutputIt>
-using reserve_iterator =
-    remove_reference_t<decltype(reserve(std::declval<OutputIt&>(), 0))>;
 
 template <typename T, typename OutputIt>
 constexpr auto to_pointer(OutputIt, size_t) -> T* {
@@ -1612,20 +1568,6 @@ FMT_CONSTEXPR20 auto to_pointer(basic_appender<T> it, size_t n) -> T* {
   if (buf.capacity() < size + n) return nullptr;
   buf.try_resize(size + n);
   return buf.data() + size;
-}
-
-template <typename OutputIt,
-          FMT_ENABLE_IF(is_back_insert_iterator<OutputIt>::value&&
-                            is_contiguous<typename OutputIt::container>::value)>
-inline auto base_iterator(OutputIt it,
-                          typename OutputIt::container_type::value_type*)
-    -> OutputIt {
-  return it;
-}
-
-template <typename Iterator>
-constexpr auto base_iterator(Iterator, Iterator it) -> Iterator {
-  return it;
 }
 
 // <algorithm> is spectacularly slow to compile in C++20 so use a simple fill_n
@@ -1674,21 +1616,10 @@ FMT_CONSTEXPR FMT_NOINLINE auto copy_noinline(InputIt begin, InputIt end,
 
 // A public domain branchless UTF-8 decoder by Christopher Wellons:
 // https://github.com/skeeto/branchless-utf8
-/* Decode the next character, c, from s, reporting errors in e.
- *
- * Since this is a branchless decoder, four bytes will be read from the
- * buffer regardless of the actual length of the next character. This
- * means the buffer _must_ have at least three bytes of zero padding
- * following the end of the data stream.
- *
- * Errors are reported in e, which will be non-zero if the parsed
- * character was somehow invalid: invalid byte sequence, non-canonical
- * encoding, or a surrogate half.
- *
- * The function returns a pointer to the next character. When an error
- * occurs, this pointer will be a guess that depends on the particular
- * error, but it will always advance at least one byte.
- */
+// Decodes the next code point from s into c and returns a pointer past it, or
+// at least one byte ahead on error. Reads four bytes, so s must be followed by
+// at least three bytes of zero padding. e is nonzero on an invalid sequence,
+// a non-canonical encoding or a surrogate half.
 FMT_CONSTEXPR inline auto utf8_decode(const char* s, uint32_t* c, int* e)
     -> const char* {
   constexpr int masks[] = {0x00, 0x7f, 0x1f, 0x0f, 0x07};
@@ -2088,9 +2019,6 @@ class basic_memory_buffer : public detail::buffer<T> {
   }
 
  public:
-  using value_type = T;
-  using const_reference = const T&;
-
   FMT_CONSTEXPR explicit basic_memory_buffer(
       const Allocator& alloc = Allocator())
       : detail::buffer<T>(grow), alloc_(alloc) {
@@ -2243,9 +2171,7 @@ FMT_END_EXPORT
 namespace detail {
 FMT_API auto write_console(int fd, string_view text) -> bool;
 FMT_API void print(FILE*, string_view);
-}  // namespace detail
 
-namespace detail {
 template <typename Char, size_t N> struct fixed_string {
   FMT_CONSTEXPR fixed_string(const Char (&s)[N]) {
     detail::copy<Char, const Char*, Char*>(static_cast<const Char*>(s), s + N,
@@ -2343,7 +2269,7 @@ template <typename T> FMT_CONSTEXPR auto count_digits_fallback(T n) -> int {
     count += 4;
   }
 }
-// It is a separate function rather than a part of count_digits to workaround
+// The do_count_digits overloads are separate from count_digits to work around
 // the lack of static constexpr in constexpr functions.
 inline auto do_count_digits(uint64_t n) -> int {
   // This has comparable performance to the version by Kendall Willets
@@ -2384,8 +2310,6 @@ FMT_CONSTEXPR auto count_digits(UInt n) -> int {
   }(n);
 }
 
-// It is a separate function rather than a part of count_digits to workaround
-// the lack of static constexpr in constexpr functions.
 FMT_INLINE auto do_count_digits(uint32_t n) -> int {
 // An optimization by Kendall Willets from https://bit.ly/3uOIQrB.
 // This increments the upper 32 bits (log10(T) - 1) when >= T is added.
@@ -2429,22 +2353,20 @@ template <typename Char> struct thousands_sep_result {
 template <typename Char>
 FMT_API auto thousands_sep_impl(locale_ref loc) -> thousands_sep_result<Char>;
 template <typename Char>
-inline auto thousands_sep(locale_ref loc) -> thousands_sep_result<Char> {
-  auto result = thousands_sep_impl<char>(loc);
-  return {std::move(result.grouping), Char(result.thousands_sep)};
-}
-template <>
-inline auto thousands_sep(locale_ref loc) -> thousands_sep_result<wchar_t> {
-  return thousands_sep_impl<wchar_t>(loc);
-}
+FMT_API FMT_NOINLINE auto decimal_point_impl(locale_ref loc) -> Char;
+
+// The locale functions are only instantiated for char and wchar_t.
+template <typename Char>
+using locale_char_t =
+    conditional_t<std::is_same<Char, wchar_t>::value, wchar_t, char>;
 
 template <typename Char>
-FMT_API FMT_NOINLINE auto decimal_point_impl(locale_ref loc) -> Char;
-template <typename Char> inline auto decimal_point(locale_ref loc) -> Char {
-  return Char(decimal_point_impl<char>(loc));
+inline auto thousands_sep(locale_ref loc) -> thousands_sep_result<Char> {
+  auto result = thousands_sep_impl<locale_char_t<Char>>(loc);
+  return {std::move(result.grouping), Char(result.thousands_sep)};
 }
-template <> inline auto decimal_point(locale_ref loc) -> wchar_t {
-  return decimal_point_impl<wchar_t>(loc);
+template <typename Char> inline auto decimal_point(locale_ref loc) -> Char {
+  return Char(decimal_point_impl<locale_char_t<Char>>(loc));
 }
 
 #ifndef FMT_HEADER_ONLY
@@ -2640,7 +2562,7 @@ class utf8_to_utf16 {
   inline auto str() const -> std::wstring { return {&buffer_[0], size()}; }
 };
 
-enum class to_utf8_error_policy { abort, replace, wtf };
+enum class to_utf8_error_policy { abort, wtf };
 
 inline void to_utf8_3bytes(buffer<char>& buf, uint32_t cp) {
   buf.push_back(static_cast<char>(0xe0 | (cp >> 12)));
@@ -2688,13 +2610,8 @@ template <typename WChar, typename Buffer = memory_buffer> class to_utf8 {
         // Handle a surrogate pair.
         ++p;
         if (p == s.end() || (c & 0xfc00) != 0xd800 || (*p & 0xfc00) != 0xdc00) {
-          switch (policy) {
-          case to_utf8_error_policy::abort: return false;
-          case to_utf8_error_policy::replace:
-            buf.append(string_view("\xEF\xBF\xBD"));
-            break;
-          case to_utf8_error_policy::wtf: to_utf8_3bytes(buf, c); break;
-          }
+          if (policy == to_utf8_error_policy::abort) return false;
+          to_utf8_3bytes(buf, c);
           --p;
           continue;
         }
@@ -2808,7 +2725,7 @@ FMT_CONSTEXPR auto write_padded(OutputIt out, const format_specs& specs,
   if (left_padding != 0) it = fill<Char>(it, left_padding, specs);
   it = f(it);
   if (right_padding != 0) it = fill<Char>(it, right_padding, specs);
-  return base_iterator(out, it);
+  return it;
 }
 
 template <typename Char, align default_align = align::left, typename OutputIt,
@@ -2822,7 +2739,7 @@ template <typename Char, align default_align = align::left, typename OutputIt>
 FMT_CONSTEXPR auto write_bytes(OutputIt out, string_view bytes,
                                const format_specs& specs = {}) -> OutputIt {
   return write_padded<Char, default_align>(
-      out, specs, bytes.size(), [bytes](reserve_iterator<OutputIt> it) {
+      out, specs, bytes.size(), [bytes](OutputIt it) {
         const char* data = bytes.data();
         return copy<Char>(data, data + bytes.size(), it);
       });
@@ -2833,13 +2750,13 @@ auto write_ptr(OutputIt out, UIntPtr value, const format_specs* specs)
     -> OutputIt {
   int num_digits = count_digits<4>(value);
   auto size = to_unsigned(num_digits) + size_t(2);
-  auto write = [=](reserve_iterator<OutputIt> it) {
+  auto write = [=](OutputIt it) {
     *it++ = static_cast<Char>('0');
     *it++ = static_cast<Char>('x');
     return format_base2e<Char>(4, it, value, num_digits);
   };
   return specs ? write_padded<Char, align::right>(out, *specs, size, write)
-               : base_iterator(out, write(reserve(out, size)));
+               : write(reserve(out, size));
 }
 
 // Returns true iff the code point cp is printable.
@@ -2898,21 +2815,12 @@ auto write_escaped_cp(OutputIt out, const find_escape_result<Char>& escape)
     -> OutputIt {
   auto c = static_cast<Char>(escape.cp);
   switch (escape.cp) {
-  case '\n':
-    *out++ = static_cast<Char>('\\');
-    c = static_cast<Char>('n');
-    break;
-  case '\r':
-    *out++ = static_cast<Char>('\\');
-    c = static_cast<Char>('r');
-    break;
-  case '\t':
-    *out++ = static_cast<Char>('\\');
-    c = static_cast<Char>('t');
-    break;
-  case '"':  FMT_FALLTHROUGH;
-  case '\'': FMT_FALLTHROUGH;
-  case '\\': *out++ = static_cast<Char>('\\'); break;
+  case '\n': c = static_cast<Char>('n'); break;
+  case '\r': c = static_cast<Char>('r'); break;
+  case '\t': c = static_cast<Char>('t'); break;
+  case '"':
+  case '\'':
+  case '\\': break;
   default:
     if (escape.cp < 0x100) return write_codepoint<2, Char>(out, 'x', escape.cp);
     if (escape.cp < 0x10000)
@@ -2926,6 +2834,7 @@ auto write_escaped_cp(OutputIt out, const find_escape_result<Char>& escape)
     }
     return out;
   }
+  *out++ = static_cast<Char>('\\');
   *out++ = c;
   return out;
 }
@@ -2976,12 +2885,11 @@ FMT_CONSTEXPR auto write_char(OutputIt out, Char value,
     size = to_unsigned(end - begin);
   }
 
-  return write_padded<Char>(out, specs, size,
-                            [=](reserve_iterator<OutputIt> it) {
-                              if (is_debug) return copy<Char>(begin, end, it);
-                              *it++ = value;
-                              return it;
-                            });
+  return write_padded<Char>(out, specs, size, [=](OutputIt it) {
+    if (is_debug) return copy<Char>(begin, end, it);
+    *it++ = value;
+    return it;
+  });
 }
 
 template <typename Char> class digit_grouping {
@@ -3125,7 +3033,7 @@ auto write_int(OutputIt out, UInt value, unsigned prefix,
   auto sp = size_padding(num_digits + grouping.count_separators(num_digits),
                          prefix, specs);
   return write_padded<Char, align::right>(
-      out, specs, sp.size, [&](reserve_iterator<OutputIt> it) {
+      out, specs, sp.size, [&](OutputIt it) {
         for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
           *it++ = static_cast<Char>(p & 0xff);
         it = detail::fill_n(it, sp.padding, static_cast<Char>('0'));
@@ -3171,7 +3079,6 @@ template <typename Char = char> struct loc_writer {
   const format_specs& specs;
   std::basic_string<Char> sep;
   std::string grouping;
-  std::basic_string<Char> decimal_point;
 
   template <typename T, FMT_ENABLE_IF(is_integer<T>::value)>
   auto operator()(T value) -> bool {
@@ -3238,12 +3145,12 @@ FMT_CONSTEXPR FMT_INLINE auto write_int(OutputIt out, write_int_arg<T> arg,
     auto it = reserve(out, to_unsigned(num_digits) + (prefix >> 24));
     for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
       *it++ = static_cast<Char>(p & 0xff);
-    return base_iterator(out, copy<Char>(begin, end, it));
+    return copy<Char>(begin, end, it);
   }
   auto sp = size_padding(num_digits, prefix, specs);
   unsigned padding = sp.padding;
   return write_padded<Char, align::right>(
-      out, specs, sp.size, [=](reserve_iterator<OutputIt> it) {
+      out, specs, sp.size, [=](OutputIt it) {
         for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
           *it++ = static_cast<Char>(p & 0xff);
         it = detail::fill_n(it, padding, static_cast<Char>('0'));
@@ -3347,7 +3254,7 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
   }
 
   struct bounded_output_iterator {
-    reserve_iterator<OutputIt> underlying_iterator;
+    OutputIt underlying_iterator;
     size_t bound;
 
     FMT_CONSTEXPR auto operator*() -> bounded_output_iterator& { return *this; }
@@ -3366,13 +3273,11 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
     }
   };
 
-  return write_padded<char>(
-      out, specs, size, display_width, [=](reserve_iterator<OutputIt> it) {
-        return is_debug
-                   ? write_escaped_string(bounded_output_iterator{it, size}, s)
-                         .underlying_iterator
-                   : copy<char>(s.data(), s.data() + size, it);
-      });
+  return write_padded<char>(out, specs, size, display_width, [=](OutputIt it) {
+    return is_debug ? write_escaped_string(bounded_output_iterator{it, size}, s)
+                          .underlying_iterator
+                    : copy<char>(s.data(), s.data() + size, it);
+  });
 }
 
 template <typename Char, typename OutputIt,
@@ -3391,11 +3296,10 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
     size = buf.count();
   }
 
-  return write_padded<Char>(
-      out, specs, size, [=](reserve_iterator<OutputIt> it) {
-        return is_debug ? write_escaped_string(it, s)
-                        : copy<Char>(data, data + size, it);
-      });
+  return write_padded<Char>(out, specs, size, [=](OutputIt it) {
+    return is_debug ? write_escaped_string(it, s)
+                    : copy<Char>(data, data + size, it);
+  });
 }
 
 template <typename Char, typename OutputIt>
@@ -3437,32 +3341,21 @@ template <typename Char>
 FMT_CONSTEXPR auto parse_align(const Char* begin, const Char* end,
                                format_specs& specs) -> const Char* {
   FMT_ASSERT(begin != end, "");
-  auto alignment = align::none;
   auto p = begin + code_point_length(begin);
   if (end - p <= 0) p = begin;
-  for (;;) {
-    switch (to_ascii(*p)) {
-    case '<': alignment = align::left; break;
-    case '>': alignment = align::right; break;
-    case '^': alignment = align::center; break;
+  auto alignment = parse_align(to_ascii(*p));
+  if (alignment != align::none && p != begin) {
+    auto c = *begin;
+    if (c == '}') return begin;
+    if (c == '{') {
+      report_error("invalid fill character '{'");
+      return begin;
     }
-    if (alignment != align::none) {
-      if (p != begin) {
-        auto c = *begin;
-        if (c == '}') return begin;
-        if (c == '{') {
-          report_error("invalid fill character '{'");
-          return begin;
-        }
-        specs.set_fill(basic_string_view<Char>(begin, to_unsigned(p - begin)));
-        begin = p + 1;
-      } else {
-        ++begin;
-      }
-      break;
-    }
-    if (p == begin) break;
-    p = begin;
+    specs.set_fill(basic_string_view<Char>(begin, to_unsigned(p - begin)));
+    begin = p + 1;
+  } else {
+    alignment = parse_align(to_ascii(*begin));
+    if (alignment != align::none) ++begin;
   }
   specs.set_align(alignment);
   return begin;
@@ -3479,11 +3372,10 @@ FMT_CONSTEXPR20 auto write_nonfinite(OutputIt out, bool isnan,
   const bool is_zero_fill =
       specs.fill_size() == 1 && specs.fill_unit<Char>() == '0';
   if (is_zero_fill) specs.set_fill(' ');
-  return write_padded<Char, align::right>(
-      out, specs, size, [=](reserve_iterator<OutputIt> it) {
-        if (s != sign::none) *it++ = detail::getsign<Char>(s);
-        return copy<Char>(str, str + str_size, it);
-      });
+  return write_padded<Char, align::right>(out, specs, size, [=](OutputIt it) {
+    if (s != sign::none) *it++ = detail::getsign<Char>(s);
+    return copy<Char>(str, str + str_size, it);
+  });
 }
 
 // A decimal floating-point number significand * pow(10, exp).
@@ -3623,7 +3515,7 @@ FMT_CONSTEXPR20 auto write_fixed(OutputIt out, const DecimalFP& f,
                                  int significand_size, Char decimal_point,
                                  const format_specs& specs, sign s,
                                  locale_ref loc = {}) -> OutputIt {
-  using iterator = reserve_iterator<OutputIt>;
+  using iterator = OutputIt;
 
   const bool fixed = specs.type() == presentation_type::fixed;
   int exp = f.exponent + significand_size;
@@ -3709,7 +3601,7 @@ FMT_CONSTEXPR20 auto do_write_float(OutputIt out, const DecimalFP& f,
   }
   size += (point ? 1 : 0) + compute_exp_size(exp);
   char exp_char = specs.upper() ? 'E' : 'e';
-  auto write = [=](reserve_iterator<OutputIt> it) {
+  auto write = [=](OutputIt it) {
     if (s != sign::none) *it++ = detail::getsign<Char>(s);
     // Insert a decimal point after the first digit and add an exponent.
     it = write_significand(it, f.significand, significand_size, 1, point);
@@ -3720,7 +3612,7 @@ FMT_CONSTEXPR20 auto do_write_float(OutputIt out, const DecimalFP& f,
   size_t usize = static_cast<size_t>(size);
   return specs.width > 0
              ? write_padded<Char, align::right>(out, specs, usize, write)
-             : base_iterator(out, write(reserve(out, usize)));
+             : write(reserve(out, usize));
 }
 
 template <typename Char, typename OutputIt, typename DecimalFP>
@@ -3826,7 +3718,7 @@ FMT_CONSTEXPR auto write_hexfloat(OutputIt out, string_view s,
                    ? detail::decimal_point<Char>(loc)
                    : Char('.');
   return write_padded<Char, align::right>(
-      out, specs, s.size(), [=](reserve_iterator<OutputIt> it) {
+      out, specs, s.size(), [=](OutputIt it) {
         for (char c : s) *it++ = c == '.' ? point : static_cast<Char>(c);
         return it;
       });
@@ -4110,7 +4002,7 @@ template <typename Char, typename OutputIt>
 FMT_CONSTEXPR auto write(OutputIt out, Char value) -> OutputIt {
   auto it = reserve(out, 1);
   *it++ = value;
-  return base_iterator(out, it);
+  return it;
 }
 
 template <typename Char, typename OutputIt>
@@ -4223,6 +4115,14 @@ FMT_CONSTEXPR void handle_dynamic_spec(
   value = static_cast<int>(result);
 }
 
+template <typename Context>
+FMT_CONSTEXPR void handle_dynamic_specs(
+    dynamic_format_specs<typename Context::char_type>& specs, Context& ctx) {
+  handle_dynamic_spec(specs.dynamic_width(), specs.width, specs.width_ref, ctx);
+  handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
+                      specs.precision_ref, ctx);
+}
+
 #if FMT_USE_NONTYPE_TEMPLATE_ARGS
 template <typename T, typename Char, size_t N,
           fmt::detail::fixed_string<Char, N> Str>
@@ -4291,12 +4191,7 @@ template <typename Char = char> struct format_handler {
 
     auto specs = dynamic_format_specs<Char>();
     begin = parse_format_specs(begin, end, specs, parse_ctx, arg.type());
-    if (specs.dynamic()) {
-      handle_dynamic_spec(specs.dynamic_width(), specs.width, specs.width_ref,
-                          ctx);
-      handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                          specs.precision_ref, ctx);
-    }
+    if (specs.dynamic()) handle_dynamic_specs(specs, ctx);
 
     arg.visit(arg_formatter<Char>{ctx.out(), specs, ctx.locale()});
     return begin;
@@ -4319,11 +4214,8 @@ FMT_CONSTEXPR auto native_formatter<T, Char, TYPE>::format(
     const T& val, FormatContext& ctx) const -> decltype(ctx.out()) {
   if (!specs_.dynamic())
     return write<Char>(ctx.out(), val, specs_, ctx.locale());
-  auto specs = format_specs(specs_);
-  handle_dynamic_spec(specs.dynamic_width(), specs.width, specs_.width_ref,
-                      ctx);
-  handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                      specs_.precision_ref, ctx);
+  auto specs = specs_;
+  handle_dynamic_specs(specs, ctx);
   return write<Char>(ctx.out(), val, specs, ctx.locale());
 }
 
@@ -4336,23 +4228,17 @@ template <typename Char> class nested_format_specs {
  public:
   constexpr nested_format_specs() : specs_(), width_ref_() {}
 
+  // A separator introduces the nested spec and is never a fill character.
   FMT_CONSTEXPR auto parse(const Char* begin, const Char* end,
-                           parse_context<Char>& ctx) -> const Char* {
-    if (begin == end || *begin == '}') return begin;
+                           parse_context<Char>& ctx, Char separator = '}')
+      -> const Char* {
+    if (begin == end || *begin == '}' || *begin == separator) return begin;
     begin = parse_align(begin, end, specs_);
     if (begin == end) return begin;
     Char c = *begin;
     if ((c >= '0' && c <= '9') || c == '{')
       begin = parse_width(begin, end, specs_, width_ref_, ctx);
     return begin;
-  }
-
-  FMT_CONSTEXPR auto parse(const Char* begin, const Char* end,
-                           parse_context<Char>& ctx, Char separator)
-      -> const Char* {
-    // A separator introduces the nested spec and is never a fill character.
-    if (begin != end && *begin == separator) return begin;
-    return parse(begin, end, ctx);
   }
 
   template <typename FormatContext, typename F, typename... T>
@@ -4570,10 +4456,7 @@ template <> struct formatter<bytes> {
   template <typename FormatContext>
   auto format(bytes b, FormatContext& ctx) const -> decltype(ctx.out()) {
     auto specs = specs_;
-    detail::handle_dynamic_spec(specs.dynamic_width(), specs.width,
-                                specs.width_ref, ctx);
-    detail::handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                                specs.precision_ref, ctx);
+    detail::handle_dynamic_specs(specs, ctx);
     return detail::write_bytes<char>(ctx.out(), b.data, specs);
   }
 };
@@ -4610,10 +4493,7 @@ template <typename T> struct formatter<group_digits_view<T>> : formatter<T> {
   auto format(group_digits_view<T> view, FormatContext& ctx) const
       -> decltype(ctx.out()) {
     auto specs = specs_;
-    detail::handle_dynamic_spec(specs.dynamic_width(), specs.width,
-                                specs.width_ref, ctx);
-    detail::handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                                specs.precision_ref, ctx);
+    detail::handle_dynamic_specs(specs, ctx);
     auto arg = detail::make_write_int_arg(view.value, specs.sign());
     return detail::write_int(
         ctx.out(), static_cast<detail::uint64_or_128_t<T>>(arg.abs_value),

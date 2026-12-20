@@ -161,22 +161,17 @@ def generate(zmij_dir):
     h = sub(h, license + '\n#ifndef ZMIJ_H_\n#define ZMIJ_H_\n\n', '')
     h = sub(h, '\n#endif  // ZMIJ_H_\n', '')
     # The module includes standard headers in its global module fragment, and
-    # FMT_ASSERT replaces assert.
+    # FMT_ASSERT replaces assert. format.h includes the rest of the headers,
+    # <bit> and <intrin.h> before the block.
     h = sub(h, '#include <assert.h>  // assert\n', '#ifndef FMT_MODULE\n')
-    h = sub(h, '#include <type_traits>  // std::conditional\n',
-            '#include <type_traits>  // std::conditional\n#endif\n')
-    h = sub(h, '#if ZMIJ_CPLUSPLUS >= 202002L\n',
-            '#if ZMIJ_CPLUSPLUS >= 202002L && !defined(FMT_MODULE)\n')
+    h = cut(h, '#include <stdint.h>', '#include <type_traits>  // '
+            'std::conditional\n')
+    h = sub(h, '#include <stddef.h>  // size_t\n',
+            '#include <stddef.h>  // size_t\n#endif\n')
+    h = cut(h, '#if ZMIJ_CPLUSPLUS >= 202002L\n#  include <bit>', '#endif\n\n')
     # fmt defines the macros in fmt_macros.
-    h = sub(h, '#ifdef _MSC_VER\n'
-            '#  include <intrin.h>  // __lzcnt64/_umul128/__umulh\n'
-            '#  define ZMIJ_MSC_VERSION _MSC_VER\n'
-            '#else\n'
-            '#  define ZMIJ_MSC_VERSION 0\n'
-            '#endif\n',
-            '#if defined(_MSC_VER) && !defined(FMT_MODULE)\n'
-            '#  include <intrin.h>  // __lzcnt64/_umul128/__umulh\n'
-            '#endif\n')
+    h = cut(h, '#ifdef _MSC_VER\n'
+            '#  include <intrin.h>', '#endif\n\n')
     h = cut(h, '#ifdef _MSVC_LANG\n', '#endif\n\n')
     h = cut(h, '#if defined(__has_builtin)', '#endif\n')
     h = cut(h, '#ifdef __has_cpp_attribute\n', '#endif\n')
@@ -232,7 +227,7 @@ def generate(zmij_dir):
             '  for (; x > 0; x >>= 1) --n;\n'
             '  return n;\n'
             '}\n', 'using fmt::detail::clz;\n')
-    # fmt's uint128 has the same members and operators, and more that fmt uses.
+    # fmt's uint128 has the members and operators that the imported code uses.
     h = sub(h, zmij_uint128,
             'using fmt::detail::uint128;\nusing fmt::detail::uint128_t;\n')
     # fmt's is_float128 is the same trait.
