@@ -335,6 +335,16 @@ def generate(zmij_dir):
             'auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t>;\n',
             pow10 + '\n// Wide-significand variant for long double (see '
             'to_decimal).\n' + big)
+    # fmt formats hexfloats in its headers, also in constant evaluation, so the
+    # write_hex with a precision moves to the format.h block as constexpr.
+    hex_signature = ('auto write_hex(char* out, size_t n, Float value, '
+                     'int precision,\n               bool prefix')
+    cc, hex = take(cc, 'template <typename Float>\n' + hex_signature +
+                   ') noexcept -> size_t {\n', '\n}\n')
+    hex = sub(hex, hex_signature + ')',
+              'ZMIJ_CONSTEXPR20 ' + hex_signature + ' = true)')
+    h = sub(h, 'template <typename Float>\n' + hex_signature +
+            ' = true) noexcept -> size_t;\n', hex)
     # Users can override FMT_ASSERT but not assert.
     assert_re = re.compile(r'\bassert\((.*)\);$', re.M)
     h = assert_re.sub(r'FMT_ASSERT(\1, "");', h)

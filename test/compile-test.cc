@@ -533,6 +533,11 @@ TEST(compile_time_formatting_test, floating_point) {
   EXPECT_EQ("3.926500e+02", test_format<13>(FMT_COMPILE("{0:e}"), 392.65));
   EXPECT_EQ("3.926500E+02", test_format<13>(FMT_COMPILE("{0:E}"), 392.65));
   EXPECT_EQ("+0000392.6", test_format<11>(FMT_COMPILE("{0:+010.4g}"), 392.65));
+  EXPECT_EQ("-0x1.88a6666666666p+8",
+            test_format<22>(FMT_COMPILE("{:a}"), -392.65));
+  EXPECT_EQ("0X2.0P+0", test_format<9>(FMT_COMPILE("{:.1A}"), 0x1.f8p+0));
+  EXPECT_EQ("0x0.0000000000001p-1022",
+            test_format<24>(FMT_COMPILE("{:a}"), 5e-324));
   EXPECT_EQ("9223372036854775808.000000",
             test_format<27>(FMT_COMPILE("{:f}"), 9223372036854775807.0));
   EXPECT_EQ("1e+23", test_format<6>(FMT_COMPILE("{}"), 1e23));

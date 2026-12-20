@@ -626,7 +626,18 @@ template <typename Float> struct float_traits : std::numeric_limits<Float> {
   static constexpr auto is_negative(sig_type bits) noexcept -> bool {
     return ((bits >> (num_bits - 1)) & 1) != 0;
   }
-  static constexpr auto get_sig(sig_type bits) noexcept -> sig_type {
+  static FMT_CONSTEXPR20 auto get_sig(sig_type bits) noexcept -> sig_type {
+#if defined(__clang__) && defined(__BMI2__)
+    // Clang masks 33 to 63 bits with BZHI, loading the bit count with an 8-bit
+    // move that depends on the register's previous value, often the caller's
+    // last result (llvm/llvm-project#34055).
+    if (FMT_ZMIJ_X86_64 && num_sig_bits > 32 && num_sig_bits < 64 &&
+        !is_constant_evaluated()) {
+      auto mask = uint64_t(implicit_bit - 1);
+      FMT_ZMIJ_ASM(("" : "+r"(mask)));
+      return bits & sig_type(mask);
+    }
+#endif
     return bits & (implicit_bit - 1);
   }
   static constexpr auto get_exp(sig_type bits) noexcept -> int64_t {
@@ -1519,19 +1530,16 @@ FMT_CONSTEXPR20 auto write_hex(char* buffer, Float value,
   *buffer = '-';
   buffer += traits::is_negative(bits);
 
-  bool zero = false;
-  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
+  bool normal = traits::is_normal(bin_exp);
+  if FMT_ZMIJ_UNLIKELY (!normal) {
     if (bin_exp != 0) return write_inf_nan(buffer, bin_sig != 0);
-    zero = bin_sig == 0;
-    if (zero)
-      bin_exp = traits::exp_bias;  // This cancels to 0 below.
-    else
-      normalize<Float>(bin_sig, bin_exp);
+    // Zero has exponent 0 and subnormals the minimum one.
+    bin_exp = bin_sig == 0 ? traits::exp_bias : 1;
   }
   bin_exp -= traits::exp_bias;
 
   if (prefix) buffer = write2(buffer, '0', 'x');
-  *buffer++ = char('0' + !zero);
+  *buffer++ = char('0' + normal);
 
   constexpr int width = int(sizeof(bin_sig)) * 8;
   bin_sig = bin_sig << (width - traits::num_sig_bits);
@@ -1551,8 +1559,59 @@ FMT_CONSTEXPR20 auto write_hex(char* buffer, Float value,
 // into `out`, truncating after `n` chars. Returns the total length the result
 // would need. If `prefix` is false the leading "0x" is omitted.
 template <typename Float>
-auto write_hex(char* out, size_t n, Float value, int precision,
-               bool prefix = true) noexcept -> size_t;
+FMT_CONSTEXPR20 auto write_hex(char* out, size_t n, Float value, int precision,
+                               bool prefix = true) noexcept -> size_t {
+  using traits = float_traits<Float>;
+  auto bits = traits::to_bits(value);
+  auto bin_exp = traits::get_exp(bits);
+  auto bin_sig = traits::get_sig(bits);
+
+  writer w = {out, out + n, 0};
+  if (traits::is_negative(bits)) w.write('-');
+
+  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
+    if (bin_exp != 0) return w.write(bin_sig != 0 ? "nan" : "inf", 3);
+    // Zero has exponent 0 and subnormals the minimum one.
+    bin_exp = bin_sig == 0 ? traits::exp_bias : 1;
+  } else {
+    bin_sig = bin_sig | traits::implicit_bit;
+  }
+  bin_exp -= traits::exp_bias;
+
+  // Put the leading digit in the top nibble and the fraction below it, so hex
+  // digits can be read off the top and a rounding carry reaches the leading
+  // digit, e.g. 0x1.f8p+0 rounds to 0x2.0p+0 like glibc's printf.
+  constexpr int width = int(sizeof(bin_sig)) * 8;
+  bin_sig = bin_sig << (width - 4 - traits::num_sig_bits);
+
+  // Round to `precision` hex digits, ties to even: bias by (half - 1 + lsb)
+  // then truncate, where lsb is the low bit of the retained part.
+  int keep = precision * 4;
+  if (keep < traits::num_sig_bits) {
+    int drop = width - 4 - keep;
+    auto half = decltype(bin_sig)(1) << (drop - 1);
+    auto lsb = (bin_sig >> drop) & 1;
+    bin_sig = ((bin_sig + (half - 1 + lsb)) >> drop) << drop;
+  }
+
+  if (prefix) w.write("0x", 2);
+  w.write("0123456789abcdef"[uint64_t(bin_sig >> (width - 4))]);
+  bin_sig = bin_sig << 4;
+
+  if (precision > 0) {
+    w.write('.');
+    int i = 0;
+    do {
+      w.write("0123456789abcdef"[uint64_t(bin_sig >> (width - 4))]);
+      bin_sig = bin_sig << 4;
+      ++i;
+    } while (bin_sig != 0);
+    w.write_zeros(precision - i);
+  }
+
+  char exp[8];
+  return w.write(exp, int(write_hex_exp(exp, int(bin_exp)) - exp));
+}
 
 // long_double has no explicit instantiations when long double == double or the
 // long double API isn't provided, so forward its detail functions to double.
@@ -1817,6 +1876,8 @@ inline auto write_fixed(char* out, size_t n, long_double value,
 
 /// Writes `value` in hexadecimal floating-point notation (like printf's %a) in
 /// its shortest form (e.g. -0x1.8p+1) to `out`, without a null terminator.
+/// Subnormals have a leading 0 and the minimum exponent, like glibc's printf
+/// and std::to_chars (e.g. 0x0.0000000000001p-1022).
 ///
 /// Returns a pointer past the last character written; if the representation
 /// exceeds `n` characters, only the first `n` are written.
@@ -1829,7 +1890,9 @@ inline FMT_CONSTEXPR20 auto write_hex(char* out, size_t n,
 
 inline FMT_CONSTEXPR20 auto write_hex(char* out, size_t n, float value) noexcept
     -> char* {
-  return write_hex(out, n, double(value));
+  char buffer[buffer_sizes<float>::hex];
+  if (n >= sizeof(buffer)) return detail::write_hex(out, value);
+  return detail::copy_clamped(out, n, buffer, detail::write_hex(buffer, value));
 }
 
 inline auto write_hex(char* out, size_t n, long_double value) noexcept
@@ -3135,7 +3198,9 @@ FMT_CONSTEXPR auto write_exponent(int exp, OutputIt out) -> OutputIt {
   return out;
 }
 
-template <typename T, bool doublish = num_bits<T>() == num_bits<double>()>
+// IBM double-double isn't IEEE 754, so it is formatted as double.
+template <typename T, bool doublish = num_bits<T>() == num_bits<double>() ||
+                                      is_double_double<T>::value>
 using convert_float_result =
     conditional_t<std::is_same<T, float>::value || doublish, double, T>;
 
@@ -4158,85 +4223,39 @@ inline FMT_CONSTEXPR20 void adjust_precision(int& precision, int exp10) {
   precision += exp10;
 }
 
-// Formats a floating-point number using the hexfloat format.
-template <typename Float, FMT_ENABLE_IF(!is_double_double<Float>::value)>
+// Formats a finite floating-point number using the hexfloat format, without
+// the sign and the 0x prefix.
+template <typename Float>
 FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
                                      buffer<char>& buf) {
-  // float is passed as double to reduce the number of instantiations and to
-  // simplify implementation.
+  // float is passed as double to reduce the number of instantiations.
   static_assert(!std::is_same<Float, float>::value, "");
 
   using traits = zmij::detail::float_traits<Float>;
-  using carrier_uint = typename traits::sig_type;
+  if (traits::is_negative(traits::to_bits(value))) value = -value;
 
-  auto bits = traits::to_bits(value);
-  carrier_uint f = traits::get_sig(bits);
-  int e = static_cast<int>(traits::get_exp(bits));
-  if (e == 0)
-    e = 1;  // Subnormals use biased exponent 1 (min exponent).
-  else
-    f += traits::implicit_bit;
-  e += traits::num_sig_bits - traits::exp_offset;
-  // Reset the exponent for zero to print it as 0x0p+0.
-  if (f == 0) e = 0;
-
-  const auto num_xdigits = (traits::digits + 3) / 4;
-
-  const auto leading_shift = ((num_xdigits - 1) * 4);
-  const auto leading_mask = carrier_uint(0xF) << leading_shift;
-  const auto leading_xdigit =
-      static_cast<uint32_t>((f & leading_mask) >> leading_shift);
-  if (leading_xdigit > 1) e -= (32 - clz(leading_xdigit) - 1);
-
-  int print_xdigits = num_xdigits - 1;
-  if (specs.precision >= 0 && print_xdigits > specs.precision) {
-    const int shift = (print_xdigits - specs.precision) * 4;
-    const auto inc = carrier_uint(1) << shift;
-    // Round half to even like printf.
-    f += (inc >> 1) - 1 + ((f >> shift) & 1);
-
-    // Check x87 long double overflow past its explicit integer bit.
-    if (traits::digits == 64) {
-      const auto overflow_bit = carrier_uint(1) << traits::digits;
-      if ((f & overflow_bit) == overflow_bit) {
-        f >>= 4;
-        e += 4;
-      }
+  // The leading digit, the point, the fraction, an exponent like p-16382 and
+  // the point that alt may add.
+  int num_xdigits =
+      specs.precision >= 0 ? specs.precision : (traits::num_sig_bits + 3) / 4;
+  size_t start = buf.size();
+  buf.try_resize(start + to_unsigned(num_xdigits) + 10);
+  char* p = buf.data() + start;
+  size_t size = specs.precision >= 0
+                    ? zmij::detail::write_hex(p, buf.size() - start, value,
+                                              specs.precision, false)
+                    : to_unsigned(zmij::detail::write_hex(p, value, false) - p);
+  if (specs.alt() && p[1] != '.') {
+    for (size_t i = size; i > 1; --i) p[i] = p[i - 1];
+    p[1] = '.';
+    ++size;
+  }
+  if (specs.upper()) {
+    for (size_t i = 0; i < size; ++i) {
+      if (p[i] >= 'a') p[i] = static_cast<char>(p[i] - ('a' - 'A'));
     }
-
-    print_xdigits = specs.precision;
   }
-
-  char xdigits[num_bits<carrier_uint>() / 4];
-  detail::fill_n(xdigits, sizeof(xdigits), '0');
-  format_base2e(4, xdigits, f, num_xdigits, specs.upper());
-
-  // Remove zero tail.
-  while (print_xdigits > 0 && xdigits[print_xdigits] == '0') --print_xdigits;
-
-  buf.push_back(xdigits[0]);
-  if (specs.alt() || print_xdigits > 0 || print_xdigits < specs.precision)
-    buf.push_back('.');
-  buf.append(xdigits + 1, xdigits + 1 + print_xdigits);
-  for (; print_xdigits < specs.precision; ++print_xdigits) buf.push_back('0');
-
-  buf.push_back(specs.upper() ? 'P' : 'p');
-
-  uint32_t abs_e;
-  if (e < 0) {
-    buf.push_back('-');
-    abs_e = static_cast<uint32_t>(-e);
-  } else {
-    buf.push_back('+');
-    abs_e = static_cast<uint32_t>(e);
-  }
-  format_decimal<char>(appender(buf), abs_e, detail::count_digits(abs_e));
-}
-
-template <typename Float, FMT_ENABLE_IF(is_double_double<Float>::value)>
-FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
-                                     buffer<char>& buf) {
-  format_hexfloat(static_cast<double>(value), specs, buf);
+  buf.try_resize(start + size);
 }
 
 template <typename Char, typename OutputIt>
@@ -4340,9 +4359,6 @@ FMT_CONSTEXPR20 auto format_float(Float value, int precision,
                                   buffer<char>& buf) -> int {
   // float is passed as double to reduce the number of instantiations.
   static_assert(!std::is_same<Float, float>::value, "");
-  // IBM double-double isn't IEEE 754, so it is formatted as double.
-  using ieee_float =
-      conditional_t<is_double_double<Float>::value, double, Float>;
 
   const bool fixed = specs.type() == presentation_type::fixed;
   if (value == 0) {
@@ -4358,13 +4374,13 @@ FMT_CONSTEXPR20 auto format_float(Float value, int precision,
   int exp = 0;
   if (precision < 0) {
     exp = binary32 ? format_shortest(static_cast<float>(value), buf)
-                   : format_shortest(static_cast<ieee_float>(value), buf);
+                   : format_shortest(value, buf);
   } else {
     // format_zmij converts a fixed precision to significant digits.
     int num_digits = precision;
     if (!is_fast_float<Float>() || is_constant_evaluated() ||
         !format_zmij(static_cast<double>(value), num_digits, fixed, buf, exp))
-      exp = format_exact(static_cast<ieee_float>(value), precision, fixed, buf);
+      exp = format_exact(value, precision, fixed, buf);
   }
   if (!fixed && !specs.alt()) {
     // Remove trailing zeros.
