@@ -1570,12 +1570,29 @@ FMT_CONSTEXPR20 auto to_pointer(basic_appender<T> it, size_t n) -> T* {
   return buf.data() + size;
 }
 
+template <typename OutputIt, typename Enable = void>
+struct is_contiguous_back_inserter : std::false_type {};
+template <typename OutputIt>
+struct is_contiguous_back_inserter<
+    OutputIt, enable_if_t<is_back_insert_iterator<OutputIt>::value &&
+                          !is_buffer_appender<OutputIt>::value>>
+    : is_contiguous<typename OutputIt::container_type> {};
+
 // <algorithm> is spectacularly slow to compile in C++20 so use a simple fill_n
 // instead (#1998).
-template <typename OutputIt, typename Size, typename T>
+template <typename OutputIt, typename Size, typename T,
+          FMT_ENABLE_IF(!is_contiguous_back_inserter<OutputIt>::value)>
 FMT_CONSTEXPR auto fill_n(OutputIt out, Size count, const T& value)
     -> OutputIt {
   for (Size i = 0; i < count; ++i) *out++ = value;
+  return out;
+}
+template <typename OutputIt, typename Size, typename T,
+          FMT_ENABLE_IF(is_contiguous_back_inserter<OutputIt>::value)>
+FMT_CONSTEXPR20 auto fill_n(OutputIt out, Size count, const T& value)
+    -> OutputIt {
+  auto& c = get_container(out);
+  c.resize(c.size() + to_unsigned(count), value);
   return out;
 }
 template <typename T, typename Size>
