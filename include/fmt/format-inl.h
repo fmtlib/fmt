@@ -154,20 +154,6 @@ inline auto umul128_add_hi64(uint64_t x, uint64_t y, uint64_t c) noexcept
 #endif
 }
 
-// Returns the 128-bit `value` shifted right by `n` bits (n >= 1), rounded to
-// nearest with ties to even.
-inline auto shr_round_even(uint128_t value, int n) noexcept -> uint128_t {
-  if (n >= 128) {  // everything shifts out; 2**127 is the only in-range tie
-    uint128_t half = uint128_t(1) << 127;
-    return n == 128 && half < value ? uint128_t(1) : uint128_t(0);
-  }
-  uint128_t q = value >> n;
-  uint128_t rem = (value << (128 - n)) >> (128 - n);  // discarded low n bits
-  uint128_t half = uint128_t(1) << (n - 1);
-  if (half < rem || ((uint64_t(q) & 1) && !(rem < half))) ++q;
-  return q;
-}
-
 FMT_INLINE_VARIABLE constexpr uint64_t pow10s[] = {
     1,
     10,
@@ -933,15 +919,6 @@ FMT_INLINE auto write_float_simd(char*, const dec_digits<64>&, int, bool, bool,
   return nullptr;
 }
 
-// Writes zero in fixed notation, e.g. "0.000" (or "0" when precision is 0).
-FMT_INLINE auto write_zero(char* buffer, int precision) noexcept -> char* {
-  *buffer++ = '0';
-  if (precision == 0) return buffer;
-  *buffer = '.';
-  memset(buffer + 1, '0', size_t(precision));
-  return buffer + 1 + precision;
-}
-
 // Writes the exponent as 'e', a sign and at least two digits (e.g. e+05).
 template <typename Float>
 FMT_INLINE auto write_exp(char* buffer, int dec_exp) noexcept -> char* {
@@ -958,21 +935,6 @@ FMT_INLINE auto write_exp(char* buffer, int dec_exp) noexcept -> char* {
   }
   memcpy(buffer, digits2(abs_exp), 2);
   return buffer + 2;
-}
-
-// Writes num_digits significant digits in scientific form, d[.ddd]e±EE
-// (trailing zeros kept), from the top 16 BCD digits `digits` and low two digits
-// lo. dec_exp is the leading digit's exponent.
-template <typename Float>
-FMT_INLINE auto write_scientific_digits(char* buffer,
-                                        dec_digits<64>::digits_type digits,
-                                        unsigned lo, int num_digits,
-                                        int dec_exp) noexcept -> char* {
-  memcpy(buffer + 1, &digits, 16);
-  memcpy(buffer + 17, digits2(lo), 2);
-  buffer[0] = buffer[1];
-  buffer[1] = '.';  // Overwritten by the exponent when num_digits is 1.
-  return write_exp<Float>(buffer + num_digits + (num_digits > 1), dec_exp);
 }
 
 struct shortest_decimal {
@@ -1154,38 +1116,6 @@ FMT_INLINE auto to_decimal(uint64_t bin_sig, int bin_exp,
   return {dec_sig * pow10s[18 - precision], dec_exp + precision - 1};
 }
 
-// Writes bin_sig * 2**bin_exp in fixed notation with `precision` fractional
-// digits, correctly rounded (ties to even) via exact big-integer arithmetic.
-inline auto write_fixed_big(char* buffer, uint64_t bin_sig, int bin_exp,
-                            int precision) noexcept -> char* {
-  uint128_t product = umul128(bin_sig, pow10s[precision]);
-  uint32_t limbs[float_traits<double>::big_limbs];
-  bigint n(bin_exp < 0 ? shr_round_even(product, -bin_exp) : product, limbs,
-           float_traits<double>::big_limbs);
-  if (bin_exp >= 0) n.shl(bin_exp);
-
-  // n <= round(DBL_MAX * 10**18): DBL_MAX has 309 integer digits and precision
-  // adds at most 18 more.
-  char digits[309 + 18];
-  char* p = write_digits(n, digits + sizeof(digits));
-  int num_digits = int(digits + sizeof(digits) - p);
-
-  // Place the decimal point `precision` digits from the right.
-  if (num_digits > precision) {
-    int num_int_digits = num_digits - precision;
-    memcpy(buffer, p, size_t(num_int_digits));
-    if (precision == 0) return buffer + num_int_digits;
-    buffer[num_int_digits] = '.';
-    memcpy(buffer + num_int_digits + 1, p + num_int_digits, size_t(precision));
-    return buffer + num_int_digits + 1 + precision;
-  }
-  write2(buffer, '0', '.');  // |value| < 1: "0." + leading zeros + digits.
-  int lead_zeros = precision - num_digits;
-  memset(buffer + 2, '0', size_t(lead_zeros));
-  memcpy(buffer + 2 + lead_zeros, p, size_t(num_digits));
-  return buffer + 2 + lead_zeros + num_digits;
-}
-
 }  // namespace zmij
 
 namespace zmij {
@@ -1327,207 +1257,6 @@ auto write(char* buffer, Float value) noexcept -> char* {
     return buffer + len;
   }
   return write_exp<Float>(buffer, dec_exp);
-}
-
-template <typename Float>
-auto write_big(char* out, size_t n, Float value) noexcept -> size_t {
-  using traits = float_traits<Float>;
-  dec_fp<uint128_t> dec = to_decimal_big(value);
-
-  writer w = {out, out + n, 0};
-  if (dec.negative) w.write('-');
-  if (dec.exp == nonfinite_exp)
-    return w.write(dec.sig != uint128_t(0) ? "nan" : "inf", 3);
-  if (dec.sig == uint128_t(0)) return w.write('0');
-
-  // Convert the significand to digits, msb first, and drop trailing zeros.
-  char digits[40];
-  char* start = digits + sizeof(digits);
-  for (uint128_t x = dec.sig; x != uint128_t(0);)
-    *--start = char('0' + divmod10(x));
-  int num_digits = int(digits + sizeof(digits) - start);
-  int lead_exp = dec.exp + num_digits - 1;
-  while (num_digits > 1 && start[num_digits - 1] == '0') --num_digits;
-
-  bool fixed = lead_exp >= traits::min_fixed_dec_exp &&
-               lead_exp <= traits::max_fixed_dec_exp;
-  return write_number(w, start, num_digits, lead_exp, fixed,
-                      num_digits - lead_exp - 1, 0);
-}
-
-template <typename Float>
-auto write_scientific(char* buffer, Float value, int precision) noexcept
-    -> char* {
-  FMT_ASSERT(precision >= 1 && precision <= 18, "");
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  auto bin_exp = traits::get_exp(bits);
-  auto bin_sig = traits::get_sig(bits);
-
-  *buffer = '-';
-  buffer += traits::is_negative(bits);
-
-  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
-    if (bin_exp != 0) return write_inf_nan(buffer, bin_sig != 0);
-    if (bin_sig == 0) {  // zero, e.g. 0.000e+00
-      memset(buffer, '0', size_t(precision + 1));
-      buffer[1] = '.';  // Overwritten by the exponent when precision is 1.
-      return write_exp<Float>(buffer + precision + (precision > 1), 0);
-    }
-    normalize<Float>(bin_sig, bin_exp);
-  }
-
-  auto dec =
-      zmij::to_decimal<Float>(bin_sig | traits::implicit_bit,
-                              int(bin_exp - traits::exp_offset), precision);
-  auto digits = to_digits<64>(dec.sig / 100, static_data).digits;
-  return write_scientific_digits<Float>(buffer, digits, unsigned(dec.sig % 100),
-                                        precision, dec.lead_exp);
-}
-
-template <typename Float>
-auto write_general(char* buffer, Float value, int precision) noexcept -> char* {
-  FMT_ASSERT(precision >= 1 && precision <= 18, "");
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  auto bin_exp = traits::get_exp(bits);
-  auto bin_sig = traits::get_sig(bits);
-
-  *buffer = '-';
-  buffer += traits::is_negative(bits);
-
-  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
-    if (bin_exp != 0) return write_inf_nan(buffer, bin_sig != 0);
-    if (bin_sig == 0) {  // zero
-      *buffer = '0';
-      return buffer + 1;
-    }
-    normalize<Float>(bin_sig, bin_exp);
-  }
-
-  auto dec =
-      zmij::to_decimal<Float>(bin_sig | traits::implicit_bit,
-                              int(bin_exp - traits::exp_offset), precision);
-
-  auto lo = unsigned(dec.sig % 100);
-  auto hi = to_digits<64>(dec.sig / 100, static_data);
-  int num_digits = lo ? 18 - (lo % 10 == 0) : hi.num_digits;
-
-  int lead_exp = dec.lead_exp;
-  if (lead_exp < -4 || lead_exp >= precision) {
-    return write_scientific_digits<Float>(buffer, hi.digits, lo, num_digits,
-                                          lead_exp);
-  }
-
-  if (lead_exp < 0) {  // fixed with a leading 0.00...: lead_exp in [-4, -1]
-    // "0.", then -lead_exp-1 zeros.
-    memcpy(buffer, "0.0000", size_t(1 - lead_exp));
-    memcpy(buffer + 1 - lead_exp, &hi.digits, 16);
-    memcpy(buffer + 17 - lead_exp, digits2(lo), 2);
-    return buffer + (1 - lead_exp) + num_digits;
-  }
-
-  memcpy(buffer, &hi.digits, 16);
-  memcpy(buffer + 16, digits2(lo), 2);
-  int point_pos = lead_exp + 1;
-  if (point_pos >= num_digits) {  // All significant digits are integral.
-    memset(buffer + num_digits, '0', size_t(point_pos - num_digits));
-    return buffer + point_pos;
-  }
-  memmove(buffer + point_pos + 1, buffer + point_pos,
-          size_t(num_digits - point_pos));
-  buffer[point_pos] = '.';
-  return buffer + num_digits + 1;
-}
-
-template <typename Float>
-auto write_fixed(char* buffer, Float value, int precision) noexcept -> char* {
-  FMT_ASSERT(precision >= 0 && precision <= 18, "");
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  auto bin_exp = traits::get_exp(bits);
-  auto bin_sig = traits::get_sig(bits);
-
-  *buffer = '-';
-  buffer += traits::is_negative(bits);
-
-  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
-    if (bin_exp != 0) return write_inf_nan(buffer, bin_sig != 0);
-    if (bin_sig == 0) return write_zero(buffer, precision);  // e.g. 0.000
-    normalize<Float>(bin_sig, bin_exp);
-  }
-
-  bin_exp -= traits::exp_offset;
-  bin_sig |= traits::implicit_bit;
-
-  // Scale to 18 significant digits, retaining the fraction for later rounding.
-  int dec_exp = compute_dec_exp(int(bin_exp + traits::num_sig_bits)) - 17;
-  scaled_value scaled = scale<Float>(bin_sig, int(bin_exp), dec_exp);
-  // A one-too-small dec_exp estimate leaves 19 significant digits, so derive
-  // the count (and the exact leading exponent) from the truncated integral.
-  uint64_t integral = scaled.integral;
-  bool has_fraction = (scaled.fraction | scaled.fraction_tail) != 0;
-  int num_scaled_digits = 18 + (integral >= pow10s[18]);
-  int lead_exp = dec_exp + num_scaled_digits - 1;
-  int num_digits = lead_exp + 1 + precision;  // significant digits to emit
-
-  if FMT_ZMIJ_UNLIKELY (num_digits <= 0) {
-    // |value| < 10**-precision, so it rounds to 0, or up to 10**-precision iff
-    // |value| > 0.5 * 10**-precision (a tie rounds to 0). A 19-digit scale has
-    // leading digit 1 (< 5), so only the 18-digit case rounds up.
-    char* end = write_zero(buffer, precision);
-    uint64_t half = 5 * pow10s[17];
-    if (num_scaled_digits == 18 && lead_exp == -precision - 1 &&
-        (half < integral || (half == integral && has_fraction))) {
-      end[-1] = '1';
-    }
-    return end;
-  }
-
-  if FMT_ZMIJ_UNLIKELY (num_digits > 18)
-    return write_fixed_big(buffer, bin_sig, int(bin_exp), precision);
-
-  uint64_t dec_sig = 0;
-  if (num_digits < num_scaled_digits) {
-    // Round the dropped decimal digits and retained fraction in one pass.
-    uint64_t pow = pow10s[num_scaled_digits - num_digits];
-    dec_sig = integral / pow;
-    uint64_t remainder = integral - dec_sig * pow;
-    uint64_t half = pow / 2;
-    bool round_up = half < remainder ||
-                    (half == remainder && (has_fraction || (dec_sig & 1) != 0));
-    dec_sig += round_up;
-  } else {
-    dec_sig = round_even(scaled);
-  }
-  if (dec_sig >= pow10s[num_digits]) {  // carry to next power of ten
-    ++lead_exp;
-    dec_sig /= 10;
-  }
-  dec_sig *= pow10s[18 - num_digits];
-  auto lo = unsigned(dec_sig % 100);
-  auto hi = to_digits<64>(dec_sig / 100, static_data);
-
-  int num_int_digits = lead_exp + 1;
-  int total = num_int_digits + precision;  // significant digits + zero padding
-
-  if (num_int_digits <= 0) {  // |value| < 1: "0." + leading zeros + digits
-    write2(buffer, '0', '.');
-    memset(buffer + 2, '0', size_t(-num_int_digits));
-    buffer += 2 - num_int_digits;
-    memcpy(buffer, &hi.digits, 16);
-    memcpy(buffer + 16, digits2(lo), 2);
-    return buffer + total;
-  }
-
-  memcpy(buffer, &hi.digits, 16);
-  memcpy(buffer + 16, digits2(lo), 2);
-  buffer[18] = '0';  // at most one carry digit: total <= 18, or 19 on carry
-  if (precision == 0) return buffer + total;
-  memmove(buffer + num_int_digits + 1, buffer + num_int_digits,
-          size_t(precision));
-  buffer[num_int_digits] = '.';
-  return buffer + total + 1;
 }
 
 }  // namespace detail

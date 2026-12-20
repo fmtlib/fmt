@@ -7,7 +7,8 @@ Usage:
 
 Replaces the block in format.h with zmij.h and the one in format-inl.h with
 zmij.cc, at the commit checked out in <zmij-dir>, without the integer
-formatting, in fmt::zmij, with the ZMIJ_ macros replaced with fmt's or renamed
+formatting and the public API other than to_decimal, which fmt doesn't use, in
+fmt::zmij, with the ZMIJ_ macros replaced with fmt's or renamed
 to FMT_ZMIJ_ and with assert replaced with FMT_ASSERT. The configuration before
 the format.h block is maintained by hand, as is the global module fragment in
 src/fmt.cc, which must include the standard headers that zmij uses.
@@ -248,6 +249,26 @@ def generate(zmij_dir):
             'auto write_signed(char* out, Int value) noexcept -> char*;\n\n')
     h = cut(h, '/// Writes the decimal representation of `value` to `out`',
             '#endif  // ZMIJ_USE_INT128\n\n')
+    # The rest of the public API except to_decimal, and the detail functions
+    # that only it uses.
+    h = cut(h, '// `buffer` params require at least buffer_sizes<Float> '
+            'capacity;\n', '\n\n')
+    h = cut(h, '// Writes the shortest decimal representation of `value`, '
+            'correctly rounded\n', '  return buffer + 2;\n}\n\n')
+    h = cut(h, '// Emits the digit run digits[0..num_digits)',
+            'num_digits - lead_exp - 1, 0);\n}\n\n')
+    h = cut(h, '// Writes `dec`, rounded by to_decimal_big,',
+            'num_tail_zeros);\n}\n\n')
+    h = cut(h, 'template <typename Float>\n'
+            'ZMIJ_CONSTEXPR20 auto write_big(', '  return size;\n}\n\n')
+    h = cut(h, '// There is no write_big for double,', 'precision, fmt);\n}\n')
+    h = cut(h, '// Returns the past-the-end pointer after writing',
+            '  return clamp_end(out, size, n);\n}\n\n')
+    h = cut(h, '/// Buffer sizes for the write* functions',
+            'buffer_sizes<long_double>::hex];\n'
+            '  if (n >= sizeof(buffer)) return detail::write_hex(out, value);\n'
+            '  return detail::copy_clamped(out, n, buffer, '
+            'detail::write_hex(buffer, value));\n}\n\n')
     # The explicit instantiation declarations refer to explicit instantiations
     # that a header can't have, and ZMIJ_NOINLINE is only used by them.
     h = cut(h, '// Not inlined, so that callers use the instantiations in '
@@ -293,6 +314,18 @@ def generate(zmij_dir):
              '      "8081828384858687888990919293949596979899";\n'
              '  return &data[value * 2];\n'
              '}\n', 'using fmt::detail::digits2;\n')
+    # The detail functions behind the public API that the zmij.h block drops.
+    cc = cut(cc, '// Returns the 128-bit `value` shifted right by `n` bits',
+             '  return q;\n}\n\n')
+    cc = cut(cc, '// Writes zero in fixed notation',
+             '  return buffer + 1 + precision;\n}\n\n')
+    cc = cut(cc, '// Writes num_digits significant digits in scientific form',
+             'dec_exp);\n}\n\n')
+    cc = cut(cc, '// Writes bin_sig * 2**bin_exp in fixed notation',
+             '  return buffer + 2 + lead_zeros + num_digits;\n}\n\n')
+    cc = cut(cc, 'template <typename Float>\n'
+             'auto write_big(char* out, size_t n, Float value) noexcept',
+             '  return buffer + total + 1;\n}\n\n')
     # A header can't have explicit instantiation definitions.
     cc = sub(cc, 'template auto write_padded_digits(char*, uint32_t) noexcept '
              '-> int;\n'

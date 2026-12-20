@@ -933,9 +933,6 @@ inline FMT_CONSTEXPR auto any_nonzero(const char* first,
   return false;
 }
 
-// `buffer` params require at least buffer_sizes<Float> capacity;
-// `out`/`n` params write at most `n` characters.
-
 // Converts `value` to the shortest correctly rounded decimal (see to_decimal).
 template <typename Float> auto to_decimal(Float value) noexcept -> dec_fp<>;
 
@@ -1125,55 +1122,6 @@ auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t> {
 template <typename Float>
 auto write(char* buffer, Float value) noexcept -> char*;
 
-// Writes the shortest decimal representation of `value`, correctly rounded
-// (ties to even), into `out`, truncating after `n` chars. Returns the total
-// length the result would need; if it exceeds `n` the output was truncated to
-// the first `n` chars.
-template <typename Float>
-auto write_big(char* out, size_t n, Float value) noexcept -> size_t;
-
-// Writes `value` in `fmt` notation with `precision` digits, correctly rounded
-// (ties to even), into `out`, truncating after `n` chars. Returns the total
-// length the result would need; if it exceeds `n` the output was truncated to
-// the first `n` chars, and 0 on allocation failure (only possible for long
-// double).
-template <typename Float>
-FMT_CONSTEXPR20 auto write_big(char* out, size_t n, Float value, int precision,
-                               format fmt) noexcept -> size_t;
-template <>
-inline auto write_big(char* out, size_t n, float value, int precision,
-                      format fmt) noexcept -> size_t {
-  return write_big(out, n, double(value), precision, fmt);
-}
-
-template <typename Float>
-auto write_scientific(char* buffer, Float value, int precision) noexcept
-    -> char*;
-
-template <typename Float>
-auto write_general(char* buffer, Float value, int precision) noexcept -> char*;
-
-template <typename Float>
-auto write_fixed(char* buffer, Float value, int precision) noexcept -> char*;
-
-// Writes the decimal exponent as 'e', a sign and at least two digits, up to
-// four (e.g. e+05 or e+4932, enough for extended long double).
-inline FMT_CONSTEXPR auto write_big_exp(char* buffer, int dec_exp) noexcept
-    -> char* {
-  *buffer++ = 'e';
-  *buffer++ = dec_exp >= 0 ? '+' : '-';
-  uint32_t abs_exp = dec_exp >= 0 ? uint32_t(dec_exp) : uint32_t(-dec_exp);
-  uint32_t hi = abs_exp / 100;
-  *buffer = char('0' + hi / 10);
-  buffer += hi >= 10;
-  *buffer = char('0' + hi % 10);
-  buffer += abs_exp >= 100;
-  uint32_t lo = abs_exp - hi * 100;
-  buffer[0] = char('0' + lo / 10);
-  buffer[1] = char('0' + lo % 10);
-  return buffer + 2;
-}
-
 // An output sink that appends to `out`, discarding anything past `end`.
 struct writer {
   char* out;
@@ -1217,86 +1165,6 @@ struct writer {
     return count += size_t(n);
   }
 };
-
-// Emits the digit run digits[0..num_digits) with the decimal point placed per
-// lead_exp, in fixed or scientific notation. Fixed pads to decimal_places
-// fractional digits; scientific appends num_tail_zeros to the fraction.
-inline FMT_CONSTEXPR20 auto write_number(writer& w, const char* digits,
-                                         int num_digits, int lead_exp,
-                                         bool fixed, int decimal_places,
-                                         int num_tail_zeros) noexcept
-    -> size_t {
-  if (!fixed) {
-    // Emit scientific notation d.ddde±XX.
-    w.write(digits[0]);
-    // Emit a point only when fractional digits follow it.
-    if (num_digits - 1 + num_tail_zeros > 0) {
-      w.write('.');
-      w.write(digits + 1, num_digits - 1);
-      w.write_zeros(num_tail_zeros);  // pad the fraction to precision
-    }
-    char exp[8];
-    char* end = zmij::detail::write_big_exp(exp, lead_exp);
-    return w.write(exp, int(end - exp));
-  }
-
-  // Emit fixed notation.
-  int point_pos = lead_exp + 1;
-  int num_int_digits = 0;  // significant digits before the point
-  if (point_pos <= 0) {    // |value| < 1, e.g. 0.00123
-    w.write('0');
-  } else {
-    num_int_digits = point_pos < num_digits ? point_pos : num_digits;
-    w.write(digits, num_int_digits);
-    w.write_zeros(point_pos - num_int_digits);  // integer zeros, e.g. 12300
-  }
-  if (decimal_places <= 0) return w.count;
-  w.write('.');
-  int num_lead_zeros = point_pos < 0 ? -point_pos : 0;
-  w.write_zeros(num_lead_zeros);  // 0.00...
-  int num_frac_digits = num_digits - num_int_digits;
-  w.write(digits + num_int_digits, num_frac_digits);
-  return w.write_zeros(decimal_places - num_lead_zeros - num_frac_digits);
-}
-
-// Writes the shortest representation of `value` like `write`, for constant
-// evaluation, into `out`, truncating after `n` chars. Returns the total length
-// the result would need.
-template <typename Float>
-inline FMT_CONSTEXPR20 auto write_constexpr(char* out, size_t n,
-                                            Float value) noexcept -> size_t {
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  auto raw_exp = int(traits::get_exp(bits));
-  auto bin_sig = uint64_t(traits::get_sig(bits));
-
-  writer w = {out, out + n, 0};
-  if (traits::is_negative(bits)) w.write('-');
-  if (raw_exp == traits::exp_mask)
-    return w.write(bin_sig != 0 ? "nan" : "inf", 3);
-  if (raw_exp == 0 && bin_sig == 0) return w.write('0');
-
-  int bin_exp = (raw_exp == 0 ? 1 : raw_exp) - traits::exp_offset;
-  if (raw_exp != 0) bin_sig |= traits::implicit_bit;
-  dec_fp<> dec = to_decimal<Float>(bin_sig, bin_exp);
-  while (dec.sig % 10 == 0) {
-    dec.sig /= 10;
-    ++dec.exp;
-  }
-
-  char digits[traits::max_digits10] = {};
-  char* first = digits + sizeof(digits);
-  do {
-    *--first = char('0' + dec.sig % 10);
-    dec.sig /= 10;
-  } while (dec.sig != 0);
-  int num_digits = int(digits + sizeof(digits) - first);
-  int lead_exp = dec.exp + num_digits - 1;
-  bool fixed = lead_exp >= traits::min_fixed_dec_exp &&
-               lead_exp <= traits::max_fixed_dec_exp;
-  return write_number(w, first, num_digits, lead_exp, fixed,
-                      num_digits - lead_exp - 1, 0);
-}
 
 // Decimal digits, most significant first, and the exponent of the first one.
 struct big_decimal {
@@ -1382,27 +1250,6 @@ inline FMT_CONSTEXPR20 auto to_decimal_big(bigint num, int bin_exp,
   return {p, num_digits, lead_exp};
 }
 
-// Writes `dec`, rounded by to_decimal_big, in `fmt` notation with `precision`
-// digits.
-inline FMT_CONSTEXPR20 auto write_big(writer& w, big_decimal dec, int precision,
-                                      zmij::format fmt) noexcept -> size_t {
-  bool general = fmt == zmij::format::general;
-  bool fixed = fmt == zmij::format::fixed;
-  int decimal_places = precision;  // fractional digit positions to emit
-  if (general) {
-    // Drop trailing zeros and pick fixed or scientific.
-    while (dec.num_digits > 1 && dec.digits[dec.num_digits - 1] == '0')
-      --dec.num_digits;
-    fixed = dec.lead_exp >= -4 && dec.lead_exp < precision;
-    decimal_places = dec.num_digits - dec.lead_exp - 1;
-  }
-
-  // %e pads the fraction to `precision` digits; %g and shortest emit none.
-  int num_tail_zeros = general ? 0 : precision - dec.num_digits + 1;
-  return write_number(w, dec.digits, dec.num_digits, dec.lead_exp, fixed,
-                      decimal_places, num_tail_zeros);
-}
-
 // Converts finite `value`, ignoring its sign, like the bigint overload.
 // `limbs` and `digits` must hold float_traits<Float>::big_limbs and
 // ::big_digits elements.
@@ -1422,38 +1269,6 @@ FMT_CONSTEXPR20 auto to_decimal_big(Float value, int precision, format fmt,
   bigint num(bin_sig, limbs, traits::big_limbs);
   return to_decimal_big(num, int(bin_exp - traits::exp_offset), precision, fmt,
                         digits, traits::big_digits);
-}
-
-template <typename Float>
-FMT_CONSTEXPR20 auto write_big(char* out, size_t n, Float value, int precision,
-                               format fmt) noexcept -> size_t {
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  writer w = {out, out + n, 0};
-  if (traits::is_negative(bits)) w.write('-');
-  if FMT_ZMIJ_UNLIKELY (traits::get_exp(bits) == traits::exp_mask)
-    return w.write(traits::get_sig(bits) != 0 ? "nan" : "inf", 3);
-
-  // The big integer's limbs and the decimal digits stay on the stack except for
-  // the extended long double case, which is too large (~11.6 KB) and puts both
-  // in one heap block.
-  constexpr bool use_heap =
-      traits::big_digits > float_traits<double>::big_digits;
-  uint32_t stack_limbs[use_heap ? 1 : traits::big_limbs];
-  char stack_digits[use_heap ? 1 : traits::big_digits];
-  uint32_t* limbs = stack_limbs;
-  char* digits = stack_digits;
-  if (use_heap) {
-    constexpr int digit_words = (traits::big_digits + 3) / 4;
-    limbs = static_cast<uint32_t*>(
-        malloc(size_t(traits::big_limbs + digit_words) * 4));
-    if (!limbs) return 0;
-    digits = reinterpret_cast<char*>(limbs + traits::big_limbs);
-  }
-  big_decimal dec = to_decimal_big(value, precision, fmt, limbs, digits);
-  size_t size = write_big(w, dec, precision, fmt);
-  if (use_heap) free(limbs);
-  return size;
 }
 
 // Writes chars `a` and `b` to `out` and returns the position after them.
@@ -1621,20 +1436,6 @@ inline auto to_decimal_big(long_double value) noexcept -> dec_fp<uint128_t> {
   dec_fp<> dec = to_decimal(double(value));
   return {dec.sig, dec.exp, dec.negative};
 }
-// There is no write_big for double, so route shortest through write.
-template <>
-inline auto write_big(char* out, size_t n, long_double value) noexcept
-    -> size_t {
-  char buffer[double_buffer_size];
-  size_t size = size_t(write(buffer, double(value)) - buffer);
-  memcpy(out, buffer, size < n ? size : n);
-  return size;
-}
-template <>
-inline auto write_big(char* out, size_t n, long_double value, int precision,
-                      format fmt) noexcept -> size_t {
-  return write_big(out, n, double(value), precision, fmt);
-}
 template <>
 inline auto write_hex(char* buffer, long_double value, bool prefix) noexcept
     -> char* {
@@ -1646,22 +1447,6 @@ inline auto write_hex(char* out, size_t n, long_double value, int precision,
   return write_hex(out, n, double(value), precision, prefix);
 }
 #endif  // LDBL_MANT_DIG == DBL_MANT_DIG || !FMT_ZMIJ_USE_LONG_DOUBLE
-
-// Returns the past-the-end pointer after writing min(size, n) chars to `out`.
-constexpr auto clamp_end(char* out, size_t size, size_t n) noexcept -> char* {
-  return out + (size < n ? size : n);
-}
-
-// Copies the result in [`buffer`, `end`) to `out`, truncating after `n` chars,
-// and returns the past-the-end pointer.
-inline FMT_CONSTEXPR20 auto copy_clamped(char* out, size_t n,
-                                         const char* buffer,
-                                         const char* end) noexcept -> char* {
-  size_t size = size_t(end - buffer);
-  if (is_constant_evaluated()) return copy_n(out, buffer, size < n ? size : n);
-  memcpy(out, buffer, size < n ? size : n);
-  return clamp_end(out, size, n);
-}
 
 // Writes 8 (uint32_t) or 16 (uint64_t) zero-padded digits and returns the
 // length of the field excluding trailing zeros.
@@ -1682,224 +1467,6 @@ inline auto to_decimal(double value) noexcept -> dec_fp<> {
 inline auto to_decimal(long_double value) noexcept
     -> dec_fp<detail::uint128_t> {
   return detail::to_decimal_big(value);
-}
-
-/// Buffer sizes for the write* functions, usable in generic code as
-/// buffer_sizes<Float>::shortest, ::scientific, ::fixed, and ::hex.
-/// `scientific` assumes precision up to 17 and `fixed` up to 18; long double
-/// sets its own bounds below. Larger precision must be sized by the caller.
-template <typename Float> struct buffer_sizes;
-
-template <> struct buffer_sizes<float> {
-  static constexpr size_t shortest = float_buffer_size;  // write
-  static constexpr size_t scientific = 24;  // write_scientific (and general)
-  static constexpr size_t fixed = 59;       // write_fixed
-  static constexpr size_t hex = 16;         // write_hex
-};
-template <> struct buffer_sizes<double> {
-  static constexpr size_t shortest = double_buffer_size;  // write
-  static constexpr size_t scientific = 25;  // write_scientific (and general)
-  static constexpr size_t fixed = 329;      // write_fixed
-  static constexpr size_t hex = 24;         // write_hex
-};
-// long double: `scientific` is sized to round-trip: precision 35 (scientific)
-// or 36 (general). `fixed` is omitted as it would need an impractical buffer,
-// so callers must size fixed output themselves.
-template <> struct buffer_sizes<long_double> {
-  static constexpr size_t shortest = long_double_buffer_size;  // write
-  static constexpr size_t scientific = 44;  // write_scientific (and general)
-  // Worst case is IEEE binary128: 1 sign + "0x1." + 28 digits + "p+16383".
-  static constexpr size_t hex = 40;  // write_hex
-};
-
-/// Writes the shortest correctly rounded decimal representation of `value` to
-/// `out`, without a null terminator.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written.
-inline FMT_CONSTEXPR20 auto write(char* out, size_t n, double value) noexcept
-    -> char* {
-  if (detail::is_constant_evaluated())
-    return detail::clamp_end(out, detail::write_constexpr(out, n, value), n);
-  char buffer[double_buffer_size];
-  if (n >= sizeof(buffer)) return detail::write(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write(buffer, value));
-}
-
-inline FMT_CONSTEXPR20 auto write(char* out, size_t n, float value) noexcept
-    -> char* {
-  if (detail::is_constant_evaluated())
-    return detail::clamp_end(out, detail::write_constexpr(out, n, value), n);
-  char buffer[float_buffer_size];
-  if (n >= sizeof(buffer)) return detail::write(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write(buffer, value));
-}
-
-inline auto write(char* out, size_t n, long_double value) noexcept -> char* {
-  if (LDBL_MANT_DIG == DBL_MANT_DIG) return write(out, n, double(value));
-  return detail::clamp_end(out, detail::write_big(out, n, value), n);
-}
-
-/// Writes `value` in scientific format with `precision` digits after the
-/// decimal point (e.g. 1.234e+05) to `out`, without a null terminator, like
-/// printf's %e. A negative `precision` defaults to 6.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written. The `long double`
-/// overload returns nullptr on allocation failure.
-inline FMT_CONSTEXPR20 auto write_scientific(char* out, size_t n, double value,
-                                             int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision >= 18 || detail::is_constant_evaluated()) {
-    auto size = detail::write_big(out, n, value, precision, format::scientific);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<double>::scientific];
-  if (n >= sizeof(buffer))
-    return detail::write_scientific(out, value, precision + 1);
-  return detail::copy_clamped(
-      out, n, buffer, detail::write_scientific(buffer, value, precision + 1));
-}
-
-inline FMT_CONSTEXPR20 auto write_scientific(char* out, size_t n, float value,
-                                             int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision >= 18 || detail::is_constant_evaluated()) {
-    auto size =
-        detail::write_big(out, n, double(value), precision, format::scientific);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<float>::scientific];
-  if (n >= sizeof(buffer))
-    return detail::write_scientific(out, value, precision + 1);
-  return detail::copy_clamped(
-      out, n, buffer, detail::write_scientific(buffer, value, precision + 1));
-}
-
-inline auto write_scientific(char* out, size_t n, long_double value,
-                             int precision) noexcept -> char* {
-  if (double(value) == value)
-    return write_scientific(out, n, double(value), precision);
-  if (precision < 0) precision = 6;
-  auto size = detail::write_big(out, n, value, precision, format::scientific);
-  return size != 0 ? detail::clamp_end(out, size, n) : nullptr;
-}
-
-/// Writes `value` in general format with up to `precision` significant digits
-/// and no trailing zeros (e.g. 1.5 or 1.5e+20) to `out`, without a null
-/// terminator. Fixed notation is used when `value`'s decimal exponent is in
-/// [-4, precision), and scientific otherwise. A negative `precision` defaults
-/// to 6 and zero is treated as 1, matching printf.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written. The `long double`
-/// overload returns nullptr on allocation failure.
-inline FMT_CONSTEXPR20 auto write_general(char* out, size_t n, double value,
-                                          int precision) noexcept -> char* {
-  if (precision <= 1) precision = precision < 0 ? 6 : 1;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size = detail::write_big(out, n, value, precision, format::general);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<double>::scientific];
-  if (n >= sizeof(buffer)) return detail::write_general(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_general(buffer, value, precision));
-}
-
-inline FMT_CONSTEXPR20 auto write_general(char* out, size_t n, float value,
-                                          int precision) noexcept -> char* {
-  if (precision <= 1) precision = precision < 0 ? 6 : 1;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size =
-        detail::write_big(out, n, double(value), precision, format::general);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<float>::scientific];
-  if (n >= sizeof(buffer)) return detail::write_general(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_general(buffer, value, precision));
-}
-
-inline auto write_general(char* out, size_t n, long_double value,
-                          int precision) noexcept -> char* {
-  if (double(value) == value)
-    return write_general(out, n, double(value), precision);
-  if (precision <= 1) precision = precision < 0 ? 6 : 1;
-  auto size = detail::write_big(out, n, value, precision, format::general);
-  return size != 0 ? detail::clamp_end(out, size, n) : nullptr;
-}
-
-/// Writes `value` in fixed notation with exactly `precision` digits after the
-/// decimal point (e.g. 1.500) to `out`, without a null terminator. The result
-/// is the exact value correctly rounded (ties to even), matching printf's %f.
-/// A negative `precision` defaults to 6.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written. The `long double`
-/// overload returns nullptr on allocation failure.
-inline FMT_CONSTEXPR20 auto write_fixed(char* out, size_t n, double value,
-                                        int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size = detail::write_big(out, n, value, precision, format::fixed);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<double>::fixed];
-  if (n >= sizeof(buffer)) return detail::write_fixed(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_fixed(buffer, value, precision));
-}
-
-inline FMT_CONSTEXPR20 auto write_fixed(char* out, size_t n, float value,
-                                        int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size =
-        detail::write_big(out, n, double(value), precision, format::fixed);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<float>::fixed];
-  if (n >= sizeof(buffer)) return detail::write_fixed(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_fixed(buffer, value, precision));
-}
-
-inline auto write_fixed(char* out, size_t n, long_double value,
-                        int precision) noexcept -> char* {
-  if (double(value) == value)
-    return write_fixed(out, n, double(value), precision);
-  if (precision < 0) precision = 6;
-  auto size = detail::write_big(out, n, value, precision, format::fixed);
-  return size != 0 ? detail::clamp_end(out, size, n) : nullptr;
-}
-
-/// Writes `value` in hexadecimal floating-point notation (like printf's %a) in
-/// its shortest form (e.g. -0x1.8p+1) to `out`, without a null terminator.
-/// Subnormals have a leading 0 and the minimum exponent, like glibc's printf
-/// and std::to_chars (e.g. 0x0.0000000000001p-1022).
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written.
-inline FMT_CONSTEXPR20 auto write_hex(char* out, size_t n,
-                                      double value) noexcept -> char* {
-  char buffer[buffer_sizes<double>::hex];
-  if (n >= sizeof(buffer)) return detail::write_hex(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write_hex(buffer, value));
-}
-
-inline FMT_CONSTEXPR20 auto write_hex(char* out, size_t n, float value) noexcept
-    -> char* {
-  char buffer[buffer_sizes<float>::hex];
-  if (n >= sizeof(buffer)) return detail::write_hex(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write_hex(buffer, value));
-}
-
-inline auto write_hex(char* out, size_t n, long_double value) noexcept
-    -> char* {
-  char buffer[buffer_sizes<long_double>::hex];
-  if (n >= sizeof(buffer)) return detail::write_hex(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write_hex(buffer, value));
 }
 
 }  // namespace zmij
