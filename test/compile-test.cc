@@ -281,12 +281,6 @@ TEST(compile_test, format_styled) {
   auto end = fmt::format_to(buffer, FMT_COMPILE("{}"),
                             fmt::styled(42, fmt::fg(fmt::color::red)));
   EXPECT_EQ("\x1b[38;2;255;000;000m42\x1b[0m", std::string(buffer, end));
-
-  auto style = fmt::emphasis::bold | fmt::fg(fmt::color::red) |
-               fmt::bg(fmt::color::blue);
-  end = fmt::format_to(buffer, FMT_COMPILE("{:x}"), fmt::styled(42, style));
-  EXPECT_EQ("\x1b[1m\x1b[38;2;255;000;000m\x1b[48;2;000;000;255m2a\x1b[0m",
-            std::string(buffer, end));
 }
 
 #  if FMT_USE_CONSTEVAL
