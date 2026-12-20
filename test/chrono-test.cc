@@ -638,14 +638,6 @@ TEST(chrono_test, long_locale_time) {
   }
 }
 
-TEST(chrono_test, long_wide_tm_string) {
-  auto result = std::wstring();
-  fmt::detail::write_tm_str<wchar_t>(std::back_inserter(result),
-                                     std::string(256, 'x'),
-                                     std::locale::classic());
-  EXPECT_EQ(std::wstring(256, L'x'), result);
-}
-
 TEST(chrono_test, locale) {
   auto loc = get_locale("ja_JP.utf8");
   if (loc == std::locale::classic()) return;

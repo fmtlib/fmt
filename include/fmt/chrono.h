@@ -312,8 +312,8 @@ inline auto get_classic_locale() -> const std::locale& {
   return locale;
 }
 
-template <typename CodeUnit, size_t SIZE>
-void write_codecvt(basic_memory_buffer<CodeUnit, SIZE>& out, string_view in,
+template <typename CodeUnit>
+void write_codecvt(buffer<CodeUnit>& out, string_view in,
                    const std::locale& loc) {
   FMT_PRAGMA_CLANG(diagnostic push)
   FMT_PRAGMA_CLANG(diagnostic ignored "-Wdeprecated")
@@ -321,19 +321,20 @@ void write_codecvt(basic_memory_buffer<CodeUnit, SIZE>& out, string_view in,
   FMT_PRAGMA_CLANG(diagnostic pop)
   auto mb = std::mbstate_t();
   const char* from_next = nullptr;
-  out.reserve(in.size());
+  out.try_reserve(in.size());
   CodeUnit* end = nullptr;
   auto result = f.in(mb, in.begin(), in.end(), from_next, out.data(),
                      out.data() + out.capacity(), end);
   if (result != std::codecvt_base::ok)
     FMT_THROW(format_error("failed to format time"));
-  out.resize(to_unsigned(end - out.data()));
+  out.try_resize(to_unsigned(end - out.data()));
 }
 
-template <typename OutputIt>
-auto write_encoded_tm_str(OutputIt out, string_view in, const std::locale& loc)
+template <typename Char, typename OutputIt,
+          FMT_ENABLE_IF(std::is_same<Char, char>::value)>
+auto write_tm_str(OutputIt out, string_view in, const std::locale& loc)
     -> OutputIt {
-  if (detail::use_utf8 && loc != get_classic_locale()) {
+  if (use_utf8 && loc != get_classic_locale()) {
     // char16_t and char32_t codecvts are broken in MSVC (linkage errors) and
     // gcc-4.
 #if FMT_MSC_VERSION != 0 ||  \
@@ -364,14 +365,7 @@ auto write_tm_str(OutputIt out, string_view sv, const std::locale& loc)
     -> OutputIt {
   FMT_INDETERMINATE auto unit = basic_memory_buffer<Char, 32>();
   write_codecvt(unit, sv, loc);
-  return copy<Char>(unit.data(), unit.data() + unit.size(), out);
-}
-
-template <typename Char, typename OutputIt,
-          FMT_ENABLE_IF(std::is_same<Char, char>::value)>
-auto write_tm_str(OutputIt out, string_view sv, const std::locale& loc)
-    -> OutputIt {
-  return write_encoded_tm_str(out, sv, loc);
+  return copy<Char>(unit.begin(), unit.end(), out);
 }
 
 template <typename Char>
@@ -400,7 +394,7 @@ auto write(OutputIt out, const std::tm& time, const std::locale& loc,
            char format, char modifier = 0) -> OutputIt {
   FMT_INDETERMINATE auto buf = basic_memory_buffer<Char>();
   do_write<char>(buf, time, loc, format, modifier);
-  return write_encoded_tm_str(out, string_view(buf.data(), buf.size()), loc);
+  return write_tm_str<char>(out, {buf.data(), buf.size()}, loc);
 }
 
 // locale_ref::get<std::locale>() is ill-formed when FMT_USE_LOCALE is 0, so
