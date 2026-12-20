@@ -53,6 +53,22 @@ TEST(compile_test, closing_brace) {
   EXPECT_EQ("}x", fmt::format(FMT_COMPILE("}}x")));
 }
 
+TEST(compile_test, manual_to_auto_indexing) {
+  auto static_spec = fmt::detail::parse_specs<int>(
+      fmt::string_view("4}"), 0, fmt::detail::manual_indexing_id);
+  EXPECT_EQ(static_spec.next_arg_id, fmt::detail::manual_indexing_id);
+
+  auto manual_spec = fmt::detail::parse_specs<int>(
+      fmt::string_view("{1}}"), 0, fmt::detail::manual_indexing_id);
+  EXPECT_EQ(manual_spec.next_arg_id, fmt::detail::manual_indexing_id);
+
+  EXPECT_THROW(fmt::detail::parse_specs<int>(fmt::string_view("{}}"), 0,
+                                             fmt::detail::manual_indexing_id),
+               fmt::format_error);
+  EXPECT_THROW(fmt::detail::parse_specs<int>(fmt::string_view("{1}}"), 0, 1),
+               fmt::format_error);
+}
+
 struct test_formattable {};
 
 FMT_BEGIN_NAMESPACE
