@@ -285,22 +285,21 @@ class printf_arg_formatter : public arg_formatter<Char> {
     write(value);
   }
 
-  void operator()(const char* value) {
+  void operator()(const Char* value) {
     if (this->specs.type() == presentation_type::pointer) return write(value);
-    (*this)(string_view(value ? value : "(null)"));
-  }
-
-  void operator()(const wchar_t* value) {
-    if (this->specs.type() == presentation_type::pointer) return write(value);
-    (*this)(basic_string_view<wchar_t>(value ? value : L"(null)"));
+    (*this)(value ? basic_string_view<Char>(value)
+                  : string_literal<Char, '(', 'n', 'u', 'l', 'l', ')'>());
   }
 
   void operator()(basic_string_view<Char> value) {
     auto size = value.size();
     if (this->specs.precision >= 0)
       size = min_of(size, static_cast<size_t>(this->specs.precision));
-    write_bytes<Char>(this->out, basic_string_view<Char>(value.data(), size),
-                      this->specs);
+    const Char* data = value.data();
+    write_padded<Char>(this->out, this->specs, size,
+                       [=](reserve_iterator<basic_appender<Char>> it) {
+                         return copy<Char>(data, data + size, it);
+                       });
   }
 
   void operator()(const void* value) { write(value); }
