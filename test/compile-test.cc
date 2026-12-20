@@ -276,6 +276,19 @@ TEST(compile_test, format_range) {
   EXPECT_EQ("{1: 2, 3: 4}", std::string(buffer, end));
 }
 
+TEST(compile_test, format_styled) {
+  char buffer[100];
+  auto end = fmt::format_to(buffer, FMT_COMPILE("{}"),
+                            fmt::styled(42, fmt::fg(fmt::color::red)));
+  EXPECT_EQ("\x1b[38;2;255;000;000m42\x1b[0m", std::string(buffer, end));
+
+  auto style = fmt::emphasis::bold | fmt::fg(fmt::color::red) |
+               fmt::bg(fmt::color::blue);
+  end = fmt::format_to(buffer, FMT_COMPILE("{:x}"), fmt::styled(42, style));
+  EXPECT_EQ("\x1b[1m\x1b[38;2;255;000;000m\x1b[48;2;000;000;255m2a\x1b[0m",
+            std::string(buffer, end));
+}
+
 #  if FMT_USE_CONSTEVAL
 TEST(compile_test, constexpr_formatted_size) {
   FMT_CONSTEXPR20 size_t size = fmt::formatted_size(FMT_COMPILE("{}"), 42);
@@ -314,6 +327,10 @@ TEST(compile_test, static_format) {
   constexpr auto result = FMT_STATIC_FORMAT("{}", 42);
   EXPECT_STREQ(result.c_str(), "42");
   EXPECT_EQ(result.str(), "42");
+
+  constexpr auto styled =
+      FMT_STATIC_FORMAT("{}", fmt::styled(42, fmt::fg(fmt::color::red)));
+  EXPECT_EQ(styled.str(), "\x1b[38;2;255;000;000m42\x1b[0m");
 }
 
 TEST(compile_test, static_format_high_precision) {

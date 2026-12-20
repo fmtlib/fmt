@@ -643,6 +643,7 @@ struct formatter<detail::styled_arg<T>, Char> : formatter<T, Char> {
           detail::make_background_color<Char>(ts.get_background());
       out = detail::copy<Char>(background.begin(), background.end(), out);
     }
+    ctx.advance_to(out);
     out = formatter<T, Char>::format(arg.value, ctx);
     if (has_style) {
       auto reset_color = string_view("\x1b[0m");
