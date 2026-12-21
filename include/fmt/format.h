@@ -315,13 +315,14 @@ struct float128 {};
 template <typename T> using is_float128 = std::is_same<T, float128>;
 
 #if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__)
-constexpr bool is_big_endian = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian =
+    __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__;
 #elif defined(__BIG_ENDIAN__)
-constexpr bool is_big_endian = true;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian = true;
 #elif defined(__LITTLE_ENDIAN__)  // IAR
-constexpr bool is_big_endian = !__LITTLE_ENDIAN__;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian = !__LITTLE_ENDIAN__;
 #elif defined(_WIN32)
-constexpr bool is_big_endian = false;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian = false;
 #else
 #  error "unable to detect byte order"
 #endif
@@ -2220,34 +2221,36 @@ using uint64_or_128_t = conditional_t<num_bits<T>() <= 64, uint64_t, uint128_t>;
       (factor) * 100000, (factor) * 1000000, (factor) * 10000000, \
       (factor) * 100000000, (factor) * 1000000000
 
+// Align data since unaligned access may be slower when crossing a
+// hardware-specific boundary.
+alignas(2) FMT_INLINE_VARIABLE constexpr char digit_pairs[] =
+    "0001020304050607080910111213141516171819"
+    "2021222324252627282930313233343536373839"
+    "4041424344454647484950515253545556575859"
+    "6061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
 // Converts value in the range [0, 100) to a string. GCC generates a bit better
 // code when value is pointer-size (https://www.godbolt.org/z/5fEPMT1cc).
 inline auto digits2(size_t value) noexcept -> const char* {
-  // Align data since unaligned access may be slower when crossing a
-  // hardware-specific boundary.
-  alignas(2) static constexpr char data[] =
-      "0001020304050607080910111213141516171819"
-      "2021222324252627282930313233343536373839"
-      "4041424344454647484950515253545556575859"
-      "6061626364656667686970717273747576777879"
-      "8081828384858687888990919293949596979899";
-  return &data[value * 2];
+  return &digit_pairs[value * 2];
 }
+
+alignas(2) FMT_INLINE_VARIABLE constexpr char digit_pairs_i[] =
+    "00010203  0405060707080910  1112"
+    "131414151617  18192021  222324  "
+    "25262728  2930313232333435  3637"
+    "383939404142  43444546  474849  "
+    "50515253  5455565757585960  6162"
+    "636464656667  68697071  727374  "
+    "75767778  7980818282838485  8687"
+    "888989909192  93949596  979899  ";
 
 // Given i in [0, 100), let x be the first 7 digits after
 // the decimal point of i / 100 in base 2, the first 2 bytes
 // after digits2_i(x) is the string representation of i.
 inline auto digits2_i(size_t value) noexcept -> const char* {
-  alignas(2) static constexpr char data[] =
-      "00010203  0405060707080910  1112"
-      "131414151617  18192021  222324  "
-      "25262728  2930313232333435  3637"
-      "383939404142  43444546  474849  "
-      "50515253  5455565757585960  6162"
-      "636464656667  68697071  727374  "
-      "75767778  7980818282838485  8687"
-      "888989909192  93949596  979899  ";
-  return &data[value * 2];
+  return &digit_pairs_i[value * 2];
 }
 
 template <typename Char> constexpr auto getsign(sign s) -> Char {
@@ -2269,22 +2272,22 @@ template <typename T> FMT_CONSTEXPR auto count_digits_fallback(T n) -> int {
     count += 4;
   }
 }
-// The do_count_digits overloads are separate from count_digits to work around
-// the lack of static constexpr in constexpr functions.
+
+// This has comparable performance to the version by Kendall Willets
+// (https://github.com/fmtlib/format-benchmark/tree/master/src/digits10)
+// but uses smaller tables.
+// Maps bsr(n) to ceil(log10(pow(2, bsr(n) + 1) - 1)).
+FMT_INLINE_VARIABLE constexpr uint8_t bsr2log10[] = {
+    1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  4,  5,  5,  5,
+    6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9,  10, 10, 10,
+    10, 11, 11, 11, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 15, 15,
+    15, 16, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19, 19, 19, 19, 20};
+FMT_INLINE_VARIABLE constexpr uint64_t zero_or_powers_of_10[] = {
+    0, 0, FMT_POWERS_OF_10(1U), FMT_POWERS_OF_10(1000000000ULL),
+    10000000000000000000ULL};
+
 inline auto do_count_digits(uint64_t n) -> int {
-  // This has comparable performance to the version by Kendall Willets
-  // (https://github.com/fmtlib/format-benchmark/tree/master/src/digits10)
-  // but uses smaller tables.
-  // Maps bsr(n) to ceil(log10(pow(2, bsr(n) + 1) - 1)).
-  static constexpr uint8_t bsr2log10[] = {
-      1,  1,  1,  2,  2,  2,  3,  3,  3,  4,  4,  4,  4,  5,  5,  5,
-      6,  6,  6,  7,  7,  7,  7,  8,  8,  8,  9,  9,  9,  10, 10, 10,
-      10, 11, 11, 11, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 15, 15,
-      15, 16, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19, 19, 19, 19, 20};
   auto t = bsr2log10[clz(n | 1) ^ 63];
-  static constexpr uint64_t zero_or_powers_of_10[] = {
-      0, 0, FMT_POWERS_OF_10(1U), FMT_POWERS_OF_10(1000000000ULL),
-      10000000000000000000ULL};
   return t - (n < zero_or_powers_of_10[t]);
 }
 
@@ -2310,24 +2313,25 @@ FMT_CONSTEXPR auto count_digits(UInt n) -> int {
   }(n);
 }
 
-FMT_INLINE auto do_count_digits(uint32_t n) -> int {
 // An optimization by Kendall Willets from https://bit.ly/3uOIQrB.
 // This increments the upper 32 bits (log10(T) - 1) when >= T is added.
 #define FMT_INC(T) (((sizeof(#T) - 1ull) << 32) - T)
-  static constexpr uint64_t table[] = {
-      FMT_INC(0),          FMT_INC(0),          FMT_INC(0),           // 8
-      FMT_INC(10),         FMT_INC(10),         FMT_INC(10),          // 64
-      FMT_INC(100),        FMT_INC(100),        FMT_INC(100),         // 512
-      FMT_INC(1000),       FMT_INC(1000),       FMT_INC(1000),        // 4096
-      FMT_INC(10000),      FMT_INC(10000),      FMT_INC(10000),       // 32k
-      FMT_INC(100000),     FMT_INC(100000),     FMT_INC(100000),      // 256k
-      FMT_INC(1000000),    FMT_INC(1000000),    FMT_INC(1000000),     // 2048k
-      FMT_INC(10000000),   FMT_INC(10000000),   FMT_INC(10000000),    // 16M
-      FMT_INC(100000000),  FMT_INC(100000000),  FMT_INC(100000000),   // 128M
-      FMT_INC(1000000000), FMT_INC(1000000000), FMT_INC(1000000000),  // 1024M
-      FMT_INC(1000000000), FMT_INC(1000000000)                        // 4B
-  };
-  auto inc = table[clz(n | 1) ^ 31];
+FMT_INLINE_VARIABLE constexpr uint64_t digit_count_table[] = {
+    FMT_INC(0),          FMT_INC(0),          FMT_INC(0),           // 8
+    FMT_INC(10),         FMT_INC(10),         FMT_INC(10),          // 64
+    FMT_INC(100),        FMT_INC(100),        FMT_INC(100),         // 512
+    FMT_INC(1000),       FMT_INC(1000),       FMT_INC(1000),        // 4096
+    FMT_INC(10000),      FMT_INC(10000),      FMT_INC(10000),       // 32k
+    FMT_INC(100000),     FMT_INC(100000),     FMT_INC(100000),      // 256k
+    FMT_INC(1000000),    FMT_INC(1000000),    FMT_INC(1000000),     // 2048k
+    FMT_INC(10000000),   FMT_INC(10000000),   FMT_INC(10000000),    // 16M
+    FMT_INC(100000000),  FMT_INC(100000000),  FMT_INC(100000000),   // 128M
+    FMT_INC(1000000000), FMT_INC(1000000000), FMT_INC(1000000000),  // 1024M
+    FMT_INC(1000000000), FMT_INC(1000000000)                        // 4B
+};
+
+FMT_INLINE auto do_count_digits(uint32_t n) -> int {
+  auto inc = digit_count_table[clz(n | 1) ^ 31];
   return static_cast<int>((n + inc) >> 32);
 }
 

@@ -133,9 +133,10 @@ using zmij::detail::write2;
 using zmij::detail::write_digits;
 
 #if FMT_USE_INT128 && defined(__APPLE__)
-constexpr bool use_umul128_hi64 = true;  // Use umul128_hi64 for division.
+FMT_INLINE_VARIABLE constexpr bool use_umul128_hi64 =
+    true;  // Use umul128_hi64 for division.
 #else
-constexpr bool use_umul128_hi64 = false;
+FMT_INLINE_VARIABLE constexpr bool use_umul128_hi64 = false;
 #endif
 
 inline FMT_CONSTEXPR auto umul128_hi64(uint64_t x, uint64_t y) noexcept
@@ -496,17 +497,19 @@ inline auto count_trailing_nonzeros(uint64_t x) noexcept -> int {
 
 using fmt::detail::digits2;
 
-constexpr int div10k_exp = 40;
-constexpr uint32_t div10k_sig = uint32_t((1ull << div10k_exp) / 10000 + 1);
-constexpr uint32_t neg10k_u32 = uint32_t((1ull << 32) - 10000);
+FMT_INLINE_VARIABLE constexpr int div10k_exp = 40;
+FMT_INLINE_VARIABLE constexpr uint32_t div10k_sig =
+    uint32_t((1ull << div10k_exp) / 10000 + 1);
+FMT_INLINE_VARIABLE constexpr uint32_t neg10k_u32 =
+    uint32_t((1ull << 32) - 10000);
 
-constexpr int div100_exp = 19;
-constexpr uint32_t div100_sig = (1 << div100_exp) / 100 + 1;
-constexpr uint32_t neg100_u32 = (1 << 16) - 100;
+FMT_INLINE_VARIABLE constexpr int div100_exp = 19;
+FMT_INLINE_VARIABLE constexpr uint32_t div100_sig = (1 << div100_exp) / 100 + 1;
+FMT_INLINE_VARIABLE constexpr uint32_t neg100_u32 = (1 << 16) - 100;
 
-constexpr int div10_exp = 10;
-constexpr uint32_t div10_sig = (1 << div10_exp) / 10 + 1;
-constexpr uint32_t neg10_u32 = (1 << 8) - 10;
+FMT_INLINE_VARIABLE constexpr int div10_exp = 10;
+FMT_INLINE_VARIABLE constexpr uint32_t div10_sig = (1 << div10_exp) / 10 + 1;
+FMT_INLINE_VARIABLE constexpr uint32_t neg10_u32 = (1 << 8) - 10;
 
 FMT_INLINE_VARIABLE constexpr uint64_t zeros = 0x0101010101010101u * '0';
 
