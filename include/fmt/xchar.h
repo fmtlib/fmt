@@ -66,7 +66,7 @@ template <>
 struct escape_scanner<char32_t> : unicode_escape_scanner<char32_t> {};
 
 template <typename Char, typename OutputIt,
-          enable_if_t<!std::is_same<Char, char>::value, int>>
+          fmt::enable_if_t<(!std::is_same<Char, char>::value), int>>
 FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
                          const format_specs& specs) -> OutputIt {
   bool is_debug = specs.type() == presentation_type::debug;
