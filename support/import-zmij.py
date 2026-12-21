@@ -7,7 +7,8 @@ Usage:
 
 Replaces the block in format.h with zmij.h and the one in format-inl.h with
 zmij.cc, at the commit checked out in <zmij-dir>, without the integer
-formatting, in fmt::zmij, with the ZMIJ_ macros replaced with fmt's or renamed
+formatting and the public API other than to_decimal, which fmt doesn't use, in
+fmt::zmij, with the ZMIJ_ macros replaced with fmt's or renamed
 to FMT_ZMIJ_ and with assert replaced with FMT_ASSERT. The configuration before
 the format.h block is maintained by hand, as is the global module fragment in
 src/fmt.cc, which must include the standard headers that zmij uses.
@@ -118,15 +119,22 @@ def sub(text, old, new):
     return text.replace(old, new)
 
 
-def cut(text, begin, end):
-    """Removes text from begin, which must occur once, through the next end."""
+def take(text, begin, end):
+    """Removes text from begin, which must occur once, through the next end, and
+    returns the rest and the removed part."""
     i = text.find(begin)
     if i < 0 or text.find(begin, i + 1) >= 0:
         sys.exit(f'{begin[:60]!r} must occur once')
     j = text.find(end, i)
     if j < 0:
         sys.exit(f'{end[:60]!r} not found after {begin[:60]!r}')
-    return text[:i] + text[j + len(end):]
+    j += len(end)
+    return text[:i] + text[j:], text[i:j]
+
+
+def cut(text, begin, end):
+    """Removes text from begin, which must occur once, through the next end."""
+    return take(text, begin, end)[0]
 
 
 def read(filename):
@@ -153,22 +161,17 @@ def generate(zmij_dir):
     h = sub(h, license + '\n#ifndef ZMIJ_H_\n#define ZMIJ_H_\n\n', '')
     h = sub(h, '\n#endif  // ZMIJ_H_\n', '')
     # The module includes standard headers in its global module fragment, and
-    # FMT_ASSERT replaces assert.
+    # FMT_ASSERT replaces assert. format.h includes the rest of the headers,
+    # <bit> and <intrin.h> before the block.
     h = sub(h, '#include <assert.h>  // assert\n', '#ifndef FMT_MODULE\n')
-    h = sub(h, '#include <type_traits>  // std::conditional\n',
-            '#include <type_traits>  // std::conditional\n#endif\n')
-    h = sub(h, '#if ZMIJ_CPLUSPLUS >= 202002L\n',
-            '#if ZMIJ_CPLUSPLUS >= 202002L && !defined(FMT_MODULE)\n')
+    h = cut(h, '#include <stdint.h>', '#include <type_traits>  // '
+            'std::conditional\n')
+    h = sub(h, '#include <stddef.h>  // size_t\n',
+            '#include <stddef.h>  // size_t\n#endif\n')
+    h = cut(h, '#if ZMIJ_CPLUSPLUS >= 202002L\n#  include <bit>', '#endif\n\n')
     # fmt defines the macros in fmt_macros.
-    h = sub(h, '#ifdef _MSC_VER\n'
-            '#  include <intrin.h>  // __lzcnt64/_umul128/__umulh\n'
-            '#  define ZMIJ_MSC_VERSION _MSC_VER\n'
-            '#else\n'
-            '#  define ZMIJ_MSC_VERSION 0\n'
-            '#endif\n',
-            '#if defined(_MSC_VER) && !defined(FMT_MODULE)\n'
-            '#  include <intrin.h>  // __lzcnt64/_umul128/__umulh\n'
-            '#endif\n')
+    h = cut(h, '#ifdef _MSC_VER\n'
+            '#  include <intrin.h>', '#endif\n\n')
     h = cut(h, '#ifdef _MSVC_LANG\n', '#endif\n\n')
     h = cut(h, '#if defined(__has_builtin)', '#endif\n')
     h = cut(h, '#ifdef __has_cpp_attribute\n', '#endif\n')
@@ -224,7 +227,7 @@ def generate(zmij_dir):
             '  for (; x > 0; x >>= 1) --n;\n'
             '  return n;\n'
             '}\n', 'using fmt::detail::clz;\n')
-    # fmt's uint128 has the same members and operators, and more that fmt uses.
+    # fmt's uint128 has the members and operators that the imported code uses.
     h = sub(h, zmij_uint128,
             'using fmt::detail::uint128;\nusing fmt::detail::uint128_t;\n')
     # fmt's is_float128 is the same trait.
@@ -241,6 +244,26 @@ def generate(zmij_dir):
             'auto write_signed(char* out, Int value) noexcept -> char*;\n\n')
     h = cut(h, '/// Writes the decimal representation of `value` to `out`',
             '#endif  // ZMIJ_USE_INT128\n\n')
+    # The rest of the public API except to_decimal, and the detail functions
+    # that only it uses.
+    h = cut(h, '// `buffer` params require at least buffer_sizes<Float> '
+            'capacity;\n', '\n\n')
+    h = cut(h, '// Writes the shortest decimal representation of `value`, '
+            'correctly rounded\n', '  return buffer + 2;\n}\n\n')
+    h = cut(h, '// Emits the digit run digits[0..num_digits)',
+            'num_digits - lead_exp - 1, 0);\n}\n\n')
+    h = cut(h, '// Writes `dec`, rounded by to_decimal_big,',
+            'num_tail_zeros);\n}\n\n')
+    h = cut(h, 'template <typename Float>\n'
+            'ZMIJ_CONSTEXPR20 auto write_big(', '  return size;\n}\n\n')
+    h = cut(h, '// There is no write_big for double,', 'precision, fmt);\n}\n')
+    h = cut(h, '// Returns the past-the-end pointer after writing',
+            '  return clamp_end(out, size, n);\n}\n\n')
+    h = cut(h, '/// Buffer sizes for the write* functions',
+            'buffer_sizes<long_double>::hex];\n'
+            '  if (n >= sizeof(buffer)) return detail::write_hex(out, value);\n'
+            '  return detail::copy_clamped(out, n, buffer, '
+            'detail::write_hex(buffer, value));\n}\n\n')
     # The explicit instantiation declarations refer to explicit instantiations
     # that a header can't have, and ZMIJ_NOINLINE is only used by them.
     h = cut(h, '// Not inlined, so that callers use the instantiations in '
@@ -286,6 +309,18 @@ def generate(zmij_dir):
              '      "8081828384858687888990919293949596979899";\n'
              '  return &data[value * 2];\n'
              '}\n', 'using fmt::detail::digits2;\n')
+    # The detail functions behind the public API that the zmij.h block drops.
+    cc = cut(cc, '// Returns the 128-bit `value` shifted right by `n` bits',
+             '  return q;\n}\n\n')
+    cc = cut(cc, '// Writes zero in fixed notation',
+             '  return buffer + 1 + precision;\n}\n\n')
+    cc = cut(cc, '// Writes num_digits significant digits in scientific form',
+             'dec_exp);\n}\n\n')
+    cc = cut(cc, '// Writes bin_sig * 2**bin_exp in fixed notation',
+             '  return buffer + 2 + lead_zeros + num_digits;\n}\n\n')
+    cc = cut(cc, 'template <typename Float>\n'
+             'auto write_big(char* out, size_t n, Float value) noexcept',
+             '  return buffer + total + 1;\n}\n\n')
     # A header can't have explicit instantiation definitions.
     cc = sub(cc, 'template auto write_padded_digits(char*, uint32_t) noexcept '
              '-> int;\n'
@@ -316,6 +351,28 @@ def generate(zmij_dir):
     cc = sub(cc, '\nalignas(64) constexpr data static_data = {};\n',
              '\nalignas(64) FMT_INLINE_VARIABLE constexpr data static_data '
              '= {};\n')
+    # fmt formats long double and __float128 in its headers, so to_decimal_big
+    # and the powers of 10 it computes move to the format.h block.
+    cc, pow10 = take(cc, '// Computes a power of ten on the fly',
+                     '}  // namespace pow10\n')
+    cc, big = take(cc, 'template <typename Float>\n'
+                   'auto to_decimal_big(Float value) noexcept '
+                   '-> dec_fp<uint128_t> {\n', '\n}\n')
+    h = sub(h, '// Wide-significand variant for long double (see to_decimal).\n'
+            'template <typename Float>\n'
+            'auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t>;\n',
+            pow10 + '\n// Wide-significand variant for long double (see '
+            'to_decimal).\n' + big)
+    # fmt formats hexfloats in its headers, also in constant evaluation, so the
+    # write_hex with a precision moves to the format.h block as constexpr.
+    hex_signature = ('auto write_hex(char* out, size_t n, Float value, '
+                     'int precision,\n               bool prefix')
+    cc, hex = take(cc, 'template <typename Float>\n' + hex_signature +
+                   ') noexcept -> size_t {\n', '\n}\n')
+    hex = sub(hex, hex_signature + ')',
+              'ZMIJ_CONSTEXPR20 ' + hex_signature + ' = true)')
+    h = sub(h, 'template <typename Float>\n' + hex_signature +
+            ' = true) noexcept -> size_t;\n', hex)
     # Users can override FMT_ASSERT but not assert.
     assert_re = re.compile(r'\bassert\((.*)\);$', re.M)
     h = assert_re.sub(r'FMT_ASSERT(\1, "");', h)

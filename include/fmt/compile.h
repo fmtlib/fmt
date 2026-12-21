@@ -308,7 +308,8 @@ constexpr auto parse_specs(basic_string_view<Char> str, size_t pos,
   auto f = formatter<T, Char>();
   auto end = f.parse(ctx);
   return {f, pos + fmt::detail::to_unsigned(end - str.data()),
-          next_arg_id == 0 ? manual_indexing_id : ctx.next_arg_id()};
+          next_arg_id == manual_indexing_id ? manual_indexing_id
+                                            : ctx.next_arg_id()};
 }
 
 template <typename Char> struct arg_id_handler {
@@ -365,8 +366,8 @@ constexpr auto parse_replacement_field_then_tail(S fmt) {
   } else if constexpr (c != ':') {
     FMT_THROW(format_error("expected ':'"));
   } else {
-    constexpr auto result = parse_specs<typename field_type<T>::type>(
-        str, END_POS + 1, NEXT_ID == manual_indexing_id ? 0 : NEXT_ID);
+    constexpr auto result =
+        parse_specs<typename field_type<T>::type>(str, END_POS + 1, NEXT_ID);
     if constexpr (result.end >= str.size() || str[result.end] != '}') {
       FMT_THROW(format_error("expected '}'"));
       return 0;

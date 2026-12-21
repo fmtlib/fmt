@@ -268,10 +268,6 @@ class uint128 {
       -> uint128 {
     return {lhs.hi | rhs.hi, lhs.lo | rhs.lo};
   }
-  friend constexpr auto operator^(uint128 lhs, uint128 rhs) noexcept
-      -> uint128 {
-    return {lhs.hi ^ rhs.hi, lhs.lo ^ rhs.lo};
-  }
   friend constexpr auto operator+(uint128 lhs, uint128 rhs) noexcept
       -> uint128 {
     return {lhs.hi + rhs.hi + (lhs.lo + rhs.lo < lhs.lo), lhs.lo + rhs.lo};
@@ -279,14 +275,6 @@ class uint128 {
   friend constexpr auto operator-(uint128 lhs, uint128 rhs) noexcept
       -> uint128 {
     return {lhs.hi - rhs.hi - (lhs.lo - rhs.lo > lhs.lo), lhs.lo - rhs.lo};
-  }
-  friend FMT_CONSTEXPR auto operator*(uint128 lhs, uint32_t rhs) noexcept
-      -> uint128 {
-    FMT_ASSERT(lhs.hi == 0, "");
-    uint64_t upper = (lhs.lo >> 32) * rhs;
-    uint64_t lower = (lhs.lo & ~uint32_t()) * rhs;
-    uint64_t new_lo = (upper << 32) + lower;
-    return {(upper >> 32) + (new_lo < lower ? 1 : 0), new_lo};
   }
   friend constexpr auto operator%(uint128 lhs, uint32_t d) noexcept
       -> uint64_t {
@@ -311,39 +299,8 @@ class uint128 {
   FMT_CONSTEXPR auto operator>>=(int s) noexcept -> uint128& {
     return *this = *this >> s;
   }
-  FMT_CONSTEXPR auto operator&=(uint128 n) noexcept -> uint128& {
-    return *this = *this & n;
-  }
   FMT_CONSTEXPR auto operator+=(uint128 n) noexcept -> uint128& {
     return *this = *this + n;
-  }
-  FMT_CONSTEXPR20 auto operator+=(uint64_t n) noexcept -> uint128& {
-    if (is_constant_evaluated()) {
-      lo += n;
-      hi += (lo < n ? 1 : 0);
-      return *this;
-    }
-#if FMT_HAS_BUILTIN(__builtin_addcll) && !defined(__ibmxl__)
-    ullong carry;
-    lo = __builtin_addcll(lo, n, 0, &carry);
-    hi += carry;
-#elif FMT_HAS_BUILTIN(__builtin_ia32_addcarryx_u64) && !defined(__ibmxl__)
-    ullong result;
-    auto carry = __builtin_ia32_addcarryx_u64(0, lo, n, &result);
-    lo = result;
-    hi += carry;
-#elif defined(_MSC_VER) && defined(_M_AMD64)
-    auto carry = _addcarry_u64(0, lo, n, &lo);
-    _addcarry_u64(carry, hi, 0, &hi);
-#else
-    lo += n;
-    hi += (lo < n ? 1 : 0);
-#endif
-    return *this;
-  }
-  FMT_CONSTEXPR auto operator++() noexcept -> uint128& {
-    if (++lo == 0) ++hi;
-    return *this;
   }
 };
 
@@ -375,20 +332,6 @@ FMT_END_NAMESPACE
 #ifndef FMT_MODULE
 #  include <float.h>   // DBL_MANT_DIG, LDBL_MANT_DIG
 #  include <stddef.h>  // size_t
-#  include <stdint.h>  // uint64_t
-#  include <stdlib.h>  // malloc, free
-#  include <string.h>  // memcpy
-
-#  include <limits>       // std::numeric_limits
-#  include <type_traits>  // std::conditional
-#endif
-
-#if FMT_CPLUSPLUS >= 202002L && !defined(FMT_MODULE)
-#  include <bit>  // std::bit_cast
-#endif
-
-#if defined(_MSC_VER) && !defined(FMT_MODULE)
-#  include <intrin.h>  // __lzcnt64/_umul128/__umulh
 #endif
 
 #ifndef FMT_ZMIJ_USE_BUILTINS
@@ -658,7 +601,18 @@ template <typename Float> struct float_traits : std::numeric_limits<Float> {
   static constexpr auto is_negative(sig_type bits) noexcept -> bool {
     return ((bits >> (num_bits - 1)) & 1) != 0;
   }
-  static constexpr auto get_sig(sig_type bits) noexcept -> sig_type {
+  static FMT_CONSTEXPR20 auto get_sig(sig_type bits) noexcept -> sig_type {
+#if defined(__clang__) && defined(__BMI2__)
+    // Clang masks 33 to 63 bits with BZHI, loading the bit count with an 8-bit
+    // move that depends on the register's previous value, often the caller's
+    // last result (llvm/llvm-project#34055).
+    if (FMT_ZMIJ_X86_64 && num_sig_bits > 32 && num_sig_bits < 64 &&
+        !is_constant_evaluated()) {
+      auto mask = uint64_t(implicit_bit - 1);
+      FMT_ZMIJ_ASM(("" : "+r"(mask)));
+      return bits & sig_type(mask);
+    }
+#endif
     return bits & (implicit_bit - 1);
   }
   static constexpr auto get_exp(sig_type bits) noexcept -> int64_t {
@@ -954,67 +908,194 @@ inline FMT_CONSTEXPR auto any_nonzero(const char* first,
   return false;
 }
 
-// `buffer` params require at least buffer_sizes<Float> capacity;
-// `out`/`n` params write at most `n` characters.
-
 // Converts `value` to the shortest correctly rounded decimal (see to_decimal).
 template <typename Float> auto to_decimal(Float value) noexcept -> dec_fp<>;
 
+// Computes a power of ten on the fly (no tables): 10**k = 5**k * 2**k. We raise
+// 5 (or 1/5 for k < 0) to the k as a fixed-width significand * 2**exp, top bit
+// set in work_limbs little-endian limbs, folding 2**k into the exponent.
+namespace pow10 {
+constexpr int work_bits = 320;                  // internal working precision
+constexpr int work_limbs = work_bits / 64;      // working limbs (5)
+constexpr int result_bits = 256;                // bits kept in a returned power
+constexpr int result_limbs = result_bits / 64;  // result limbs (4)
+constexpr int max_exp = 6000;
+
+// out[0..na+nb) = a[0..na) * b[0..nb), base 2**64, little endian.
+inline void mul(const uint64_t* a, int na, const uint64_t* b, int nb,
+                uint64_t* out) noexcept {
+  memset(out, 0, size_t(na + nb) * sizeof(*out));
+  for (int i = 0; i < na; ++i) {
+    uint64_t carry = 0;
+    for (int j = 0; j < nb; ++j) {
+      uint128_t p = umul128(a[i], b[j]);
+      uint64_t lo = uint64_t(p), hi = uint64_t(p >> 64);
+      uint64_t s = out[i + j] + lo;
+      uint64_t c = uint64_t(s < lo);
+      s += carry;
+      c += uint64_t(s < carry);
+      out[i + j] = s;
+      carry = hi + c;
+    }
+    out[i + nb] = carry;  // this limb is still zero: prior rows stop at i+nb-1
+  }
+}
+
+// out[0..outn) = bits [shift, shift + 64*outn) of a[0..n), truncating low bits.
+inline void extract(const uint64_t* a, int n, int shift, uint64_t* out,
+                    int outn) noexcept {
+  int ws = shift >> 6, bs = shift & 63;
+  for (int i = 0; i < outn; ++i) {
+    uint64_t lo = ws + i < n ? a[ws + i] : 0;
+    uint64_t hi = ws + i + 1 < n ? a[ws + i + 1] : 0;
+    out[i] = bs != 0 ? (lo >> bs | hi << (64 - bs)) : lo;
+  }
+}
+
+// r = a * b kept to work_bits (floor); returns the extra binary exponent shift.
+inline auto fmul(const uint64_t* a, const uint64_t* b, uint64_t* r) noexcept
+    -> int {
+  uint64_t prod[2 * work_limbs];
+  mul(a, work_limbs, b, work_limbs, prod);
+  // Both operands are normalized, so the product's MSB is bit 638 or 639.
+  int shift = work_bits - 1 + int(prod[2 * work_limbs - 1] >> 63);
+  extract(prod, 2 * work_limbs, shift, r, work_limbs);
+  return shift;
+}
+
+// Computes base**n (n >= 0) to work_bits, truncating after each multiply, and
+// returns rexp with r * 2**rexp <= base**n (a lower approximation). Squares
+// base in place, so it is clobbered on return.
+inline auto fpow(uint64_t* base, int base_exp, int n, uint64_t* r) noexcept
+    -> int {
+  memset(r, 0, work_limbs * sizeof(*r));
+  r[work_limbs - 1] = uint64_t(1) << 63;  // 1.0
+  int rexp = 1 - work_bits;
+  while (n != 0) {
+    if ((n & 1) != 0) rexp += base_exp + fmul(r, base, r);
+    n >>= 1;
+    if (n != 0) base_exp = 2 * base_exp + fmul(base, base, base);
+  }
+  return rexp;
+}
+
+// Returns e such that m[0..result_limbs) = floor(10**x / 2**e), with m
+// normalized to result_bits (top bit set). Requires |x| <= max_exp.
+[[FMT_ZMIJ_MAYBE_UNUSED]] inline auto compute(int x, uint64_t* m) noexcept
+    -> int {
+  FMT_ASSERT(x >= -max_exp && x <= max_exp, "");
+  (void)max_exp;
+  uint64_t p[work_limbs];
+  int pe;
+  if (x >= 0) {
+    uint64_t five[work_limbs] = {};
+    five[work_limbs - 1] = uint64_t(5) << 61;  // value 5, top bit set
+    pe = fpow(five, 3 - work_bits, x, p);
+  } else {
+    uint64_t inv5[work_limbs];
+    for (auto& limb : inv5) limb = 0xccccccccccccccccu;  // floor(2**322 / 5)
+    pe = fpow(inv5, -work_bits - 2, -x, p);  // 1/5, exponent -(work_bits + 2)
+  }
+  // Truncate p to result_bits; guard bits absorb fpow rounding to exact floor.
+  for (int k = 0; k < result_limbs; ++k)
+    m[k] = p[k + (work_limbs - result_limbs)];
+  return pe + (work_limbs - result_limbs) * 64 + x;  // 10**x = 5**x * 2**x
+}
+}  // namespace pow10
+
 // Wide-significand variant for long double (see to_decimal).
 template <typename Float>
-auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t>;
+auto to_decimal_big(Float value) noexcept -> dec_fp<uint128_t> {
+  using traits = float_traits<Float>;
+  auto bits = traits::to_bits(value);
+  auto raw_exp = traits::get_exp(bits);
+  auto bin_sig = traits::get_sig(bits);
+  bool negative = traits::is_negative(bits);
+
+  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(raw_exp)) {
+    if (raw_exp != 0) return {bin_sig, nonfinite_exp, negative};
+    if (bin_sig == 0) return {0, 0, negative};
+    raw_exp = 1;
+    bin_sig = bin_sig | traits::implicit_bit;
+  }
+
+  // The smallest normal is treated as irregular, but the result is unaffected.
+  bool regular = bin_sig != 0;
+  bin_sig = bin_sig ^ traits::implicit_bit;
+  int bin_exp = int(raw_exp - traits::exp_offset);
+
+  // dec_exp = floor(bin_exp * log10(2) [+ log10(3/4) at a power of two]);
+  // scaling by 10**-dec_exp puts the ulp in [1, 10) so the shortest form is the
+  // integral part or a neighbor.
+  constexpr int64_t log10_2_sig = 20201781;   // round(log10(2) * 2**26)
+  constexpr int64_t log10_3_4_sig = 8384497;  // round(-log10(3/4) * 2**26)
+  constexpr int64_t log10_2_exp = 26;
+  int dec_exp = int((bin_exp * log10_2_sig - (regular ? 0 : log10_3_4_sig)) >>
+                    log10_2_exp);
+
+  uint64_t p10_sig[pow10::result_limbs];
+  int p10_exp = pow10::compute(-dec_exp, p10_sig);
+  // value * 10**-dec_exp = bin_sig * p10_sig / 2**shift
+  int shift = -(bin_exp + p10_exp);
+  FMT_ASSERT(shift >= 128 && shift <= 256, "");
+
+  // Scale by a power of 10 and split into integral and fractional parts.
+  uint64_t sig64[2] = {uint64_t(bin_sig), uint64_t(uint128_t(bin_sig) >> 64)};
+  uint64_t product[2 + pow10::result_limbs], scaled[4];
+  pow10::mul(sig64, 2, p10_sig, pow10::result_limbs, product);
+  pow10::extract(product, 2 + pow10::result_limbs, shift - 128, scaled, 4);
+  uint128_t integral = uint128_t(scaled[3]) << 64 | scaled[2];
+  uint128_t fractional = uint128_t(scaled[1]) << 64 | scaled[0];
+  uint64_t last_digit = uint64_t(integral % 10);
+
+  // half_ulp = floor(p10_sig / 2**(shift-123)): half a binary ulp in c units.
+  uint64_t half_ulp64[2];
+  pow10::extract(p10_sig, pow10::result_limbs, shift - 123, half_ulp64, 2);
+  uint128_t half_ulp = uint128_t(half_ulp64[1]) << 64 | half_ulp64[0];
+
+  // Based on Yaoyuan Guo's (yy) method, adapted to long double.
+  uint128_t c = uint128_t(last_digit) << 124 | fractional >> 4;
+  uint128_t half = uint128_t(1) << 127;  // fixed point 1/2
+  bool even = (uint64_t(bin_sig) & 1) == 0;
+
+  // round_up keeps all digits and rounds the significand to nearest; trim_down
+  // drops the last digit; trim_up drops it and carries to the next ten. Exact
+  // boundaries are detected by equality and broken toward an even significand.
+  bool round_up, trim_down;
+  if (regular) {
+    round_up = fractional >= half;
+    if (fractional == half) round_up = (uint64_t(integral) & 1) != 0;
+    trim_down = c <= half_ulp;
+    if (c == half_ulp) {
+      // 124-bit tie: low 64 bits break it, to even on an exact match.
+      uint64_t frac_lo = uint64_t(fractional), ulp_lo;
+      pow10::extract(p10_sig, pow10::result_limbs, shift - 127, &ulp_lo, 1);
+      trim_down = frac_lo == ulp_lo ? even : frac_lo < ulp_lo;
+    }
+  } else {
+    round_up = fractional > half;
+    uint128_t quarter_ulp = half_ulp >> 1;
+    if ((fractional >> 4) > quarter_ulp) round_up = true;
+    trim_down = c <= quarter_ulp;
+  }
+
+  // trim_up iff value + half_ulp reaches the next ten, i.e. c + half_ulp
+  // reaches ten; compared as c >= ten - half_ulp so the sum can't overflow
+  // 128 bits. A boundary (gap in {0, 1}) breaks to even, guarded by
+  // dec_exp == 0 for the exact gap == 0 case.
+  uint128_t ten = uint128_t(10) << 124;  // the next ten in c units
+  bool trim_up = c >= ten - half_ulp;    // c + half_ulp >= ten
+  uint128_t gap = ten - half_ulp - c;    // wraps large if c + half_ulp > ten
+  if (gap <= 1 && (dec_exp == 0 || gap == 1)) trim_up = even;
+
+  uint128_t dec_sig = trim_down || trim_up
+                          ? integral - last_digit + trim_up * 10
+                          : integral + round_up;
+  return {dec_sig, dec_exp, negative};
+}
 
 template <typename Float>
 auto write(char* buffer, Float value) noexcept -> char*;
-
-// Writes the shortest decimal representation of `value`, correctly rounded
-// (ties to even), into `out`, truncating after `n` chars. Returns the total
-// length the result would need; if it exceeds `n` the output was truncated to
-// the first `n` chars.
-template <typename Float>
-auto write_big(char* out, size_t n, Float value) noexcept -> size_t;
-
-// Writes `value` in `fmt` notation with `precision` digits, correctly rounded
-// (ties to even), into `out`, truncating after `n` chars. Returns the total
-// length the result would need; if it exceeds `n` the output was truncated to
-// the first `n` chars, and 0 on allocation failure (only possible for long
-// double).
-template <typename Float>
-FMT_CONSTEXPR20 auto write_big(char* out, size_t n, Float value, int precision,
-                               format fmt) noexcept -> size_t;
-template <>
-inline auto write_big(char* out, size_t n, float value, int precision,
-                      format fmt) noexcept -> size_t {
-  return write_big(out, n, double(value), precision, fmt);
-}
-
-template <typename Float>
-auto write_scientific(char* buffer, Float value, int precision) noexcept
-    -> char*;
-
-template <typename Float>
-auto write_general(char* buffer, Float value, int precision) noexcept -> char*;
-
-template <typename Float>
-auto write_fixed(char* buffer, Float value, int precision) noexcept -> char*;
-
-// Writes the decimal exponent as 'e', a sign and at least two digits, up to
-// four (e.g. e+05 or e+4932, enough for extended long double).
-inline FMT_CONSTEXPR auto write_big_exp(char* buffer, int dec_exp) noexcept
-    -> char* {
-  *buffer++ = 'e';
-  *buffer++ = dec_exp >= 0 ? '+' : '-';
-  uint32_t abs_exp = dec_exp >= 0 ? uint32_t(dec_exp) : uint32_t(-dec_exp);
-  uint32_t hi = abs_exp / 100;
-  *buffer = char('0' + hi / 10);
-  buffer += hi >= 10;
-  *buffer = char('0' + hi % 10);
-  buffer += abs_exp >= 100;
-  uint32_t lo = abs_exp - hi * 100;
-  buffer[0] = char('0' + lo / 10);
-  buffer[1] = char('0' + lo % 10);
-  return buffer + 2;
-}
 
 // An output sink that appends to `out`, discarding anything past `end`.
 struct writer {
@@ -1059,86 +1140,6 @@ struct writer {
     return count += size_t(n);
   }
 };
-
-// Emits the digit run digits[0..num_digits) with the decimal point placed per
-// lead_exp, in fixed or scientific notation. Fixed pads to decimal_places
-// fractional digits; scientific appends num_tail_zeros to the fraction.
-inline FMT_CONSTEXPR20 auto write_number(writer& w, const char* digits,
-                                         int num_digits, int lead_exp,
-                                         bool fixed, int decimal_places,
-                                         int num_tail_zeros) noexcept
-    -> size_t {
-  if (!fixed) {
-    // Emit scientific notation d.ddde±XX.
-    w.write(digits[0]);
-    // Emit a point only when fractional digits follow it.
-    if (num_digits - 1 + num_tail_zeros > 0) {
-      w.write('.');
-      w.write(digits + 1, num_digits - 1);
-      w.write_zeros(num_tail_zeros);  // pad the fraction to precision
-    }
-    char exp[8];
-    char* end = zmij::detail::write_big_exp(exp, lead_exp);
-    return w.write(exp, int(end - exp));
-  }
-
-  // Emit fixed notation.
-  int point_pos = lead_exp + 1;
-  int num_int_digits = 0;  // significant digits before the point
-  if (point_pos <= 0) {    // |value| < 1, e.g. 0.00123
-    w.write('0');
-  } else {
-    num_int_digits = point_pos < num_digits ? point_pos : num_digits;
-    w.write(digits, num_int_digits);
-    w.write_zeros(point_pos - num_int_digits);  // integer zeros, e.g. 12300
-  }
-  if (decimal_places <= 0) return w.count;
-  w.write('.');
-  int num_lead_zeros = point_pos < 0 ? -point_pos : 0;
-  w.write_zeros(num_lead_zeros);  // 0.00...
-  int num_frac_digits = num_digits - num_int_digits;
-  w.write(digits + num_int_digits, num_frac_digits);
-  return w.write_zeros(decimal_places - num_lead_zeros - num_frac_digits);
-}
-
-// Writes the shortest representation of `value` like `write`, for constant
-// evaluation, into `out`, truncating after `n` chars. Returns the total length
-// the result would need.
-template <typename Float>
-inline FMT_CONSTEXPR20 auto write_constexpr(char* out, size_t n,
-                                            Float value) noexcept -> size_t {
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  auto raw_exp = int(traits::get_exp(bits));
-  auto bin_sig = uint64_t(traits::get_sig(bits));
-
-  writer w = {out, out + n, 0};
-  if (traits::is_negative(bits)) w.write('-');
-  if (raw_exp == traits::exp_mask)
-    return w.write(bin_sig != 0 ? "nan" : "inf", 3);
-  if (raw_exp == 0 && bin_sig == 0) return w.write('0');
-
-  int bin_exp = (raw_exp == 0 ? 1 : raw_exp) - traits::exp_offset;
-  if (raw_exp != 0) bin_sig |= traits::implicit_bit;
-  dec_fp<> dec = to_decimal<Float>(bin_sig, bin_exp);
-  while (dec.sig % 10 == 0) {
-    dec.sig /= 10;
-    ++dec.exp;
-  }
-
-  char digits[traits::max_digits10] = {};
-  char* first = digits + sizeof(digits);
-  do {
-    *--first = char('0' + dec.sig % 10);
-    dec.sig /= 10;
-  } while (dec.sig != 0);
-  int num_digits = int(digits + sizeof(digits) - first);
-  int lead_exp = dec.exp + num_digits - 1;
-  bool fixed = lead_exp >= traits::min_fixed_dec_exp &&
-               lead_exp <= traits::max_fixed_dec_exp;
-  return write_number(w, first, num_digits, lead_exp, fixed,
-                      num_digits - lead_exp - 1, 0);
-}
 
 // Decimal digits, most significant first, and the exponent of the first one.
 struct big_decimal {
@@ -1224,27 +1225,6 @@ inline FMT_CONSTEXPR20 auto to_decimal_big(bigint num, int bin_exp,
   return {p, num_digits, lead_exp};
 }
 
-// Writes `dec`, rounded by to_decimal_big, in `fmt` notation with `precision`
-// digits.
-inline FMT_CONSTEXPR20 auto write_big(writer& w, big_decimal dec, int precision,
-                                      zmij::format fmt) noexcept -> size_t {
-  bool general = fmt == zmij::format::general;
-  bool fixed = fmt == zmij::format::fixed;
-  int decimal_places = precision;  // fractional digit positions to emit
-  if (general) {
-    // Drop trailing zeros and pick fixed or scientific.
-    while (dec.num_digits > 1 && dec.digits[dec.num_digits - 1] == '0')
-      --dec.num_digits;
-    fixed = dec.lead_exp >= -4 && dec.lead_exp < precision;
-    decimal_places = dec.num_digits - dec.lead_exp - 1;
-  }
-
-  // %e pads the fraction to `precision` digits; %g and shortest emit none.
-  int num_tail_zeros = general ? 0 : precision - dec.num_digits + 1;
-  return write_number(w, dec.digits, dec.num_digits, dec.lead_exp, fixed,
-                      decimal_places, num_tail_zeros);
-}
-
 // Converts finite `value`, ignoring its sign, like the bigint overload.
 // `limbs` and `digits` must hold float_traits<Float>::big_limbs and
 // ::big_digits elements.
@@ -1264,38 +1244,6 @@ FMT_CONSTEXPR20 auto to_decimal_big(Float value, int precision, format fmt,
   bigint num(bin_sig, limbs, traits::big_limbs);
   return to_decimal_big(num, int(bin_exp - traits::exp_offset), precision, fmt,
                         digits, traits::big_digits);
-}
-
-template <typename Float>
-FMT_CONSTEXPR20 auto write_big(char* out, size_t n, Float value, int precision,
-                               format fmt) noexcept -> size_t {
-  using traits = float_traits<Float>;
-  auto bits = traits::to_bits(value);
-  writer w = {out, out + n, 0};
-  if (traits::is_negative(bits)) w.write('-');
-  if FMT_ZMIJ_UNLIKELY (traits::get_exp(bits) == traits::exp_mask)
-    return w.write(traits::get_sig(bits) != 0 ? "nan" : "inf", 3);
-
-  // The big integer's limbs and the decimal digits stay on the stack except for
-  // the extended long double case, which is too large (~11.6 KB) and puts both
-  // in one heap block.
-  constexpr bool use_heap =
-      traits::big_digits > float_traits<double>::big_digits;
-  uint32_t stack_limbs[use_heap ? 1 : traits::big_limbs];
-  char stack_digits[use_heap ? 1 : traits::big_digits];
-  uint32_t* limbs = stack_limbs;
-  char* digits = stack_digits;
-  if (use_heap) {
-    constexpr int digit_words = (traits::big_digits + 3) / 4;
-    limbs = static_cast<uint32_t*>(
-        malloc(size_t(traits::big_limbs + digit_words) * 4));
-    if (!limbs) return 0;
-    digits = reinterpret_cast<char*>(limbs + traits::big_limbs);
-  }
-  big_decimal dec = to_decimal_big(value, precision, fmt, limbs, digits);
-  size_t size = write_big(w, dec, precision, fmt);
-  if (use_heap) free(limbs);
-  return size;
 }
 
 // Writes chars `a` and `b` to `out` and returns the position after them.
@@ -1372,19 +1320,16 @@ FMT_CONSTEXPR20 auto write_hex(char* buffer, Float value,
   *buffer = '-';
   buffer += traits::is_negative(bits);
 
-  bool zero = false;
-  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
+  bool normal = traits::is_normal(bin_exp);
+  if FMT_ZMIJ_UNLIKELY (!normal) {
     if (bin_exp != 0) return write_inf_nan(buffer, bin_sig != 0);
-    zero = bin_sig == 0;
-    if (zero)
-      bin_exp = traits::exp_bias;  // This cancels to 0 below.
-    else
-      normalize<Float>(bin_sig, bin_exp);
+    // Zero has exponent 0 and subnormals the minimum one.
+    bin_exp = bin_sig == 0 ? traits::exp_bias : 1;
   }
   bin_exp -= traits::exp_bias;
 
   if (prefix) buffer = write2(buffer, '0', 'x');
-  *buffer++ = char('0' + !zero);
+  *buffer++ = char('0' + normal);
 
   constexpr int width = int(sizeof(bin_sig)) * 8;
   bin_sig = bin_sig << (width - traits::num_sig_bits);
@@ -1404,8 +1349,59 @@ FMT_CONSTEXPR20 auto write_hex(char* buffer, Float value,
 // into `out`, truncating after `n` chars. Returns the total length the result
 // would need. If `prefix` is false the leading "0x" is omitted.
 template <typename Float>
-auto write_hex(char* out, size_t n, Float value, int precision,
-               bool prefix = true) noexcept -> size_t;
+FMT_CONSTEXPR20 auto write_hex(char* out, size_t n, Float value, int precision,
+                               bool prefix = true) noexcept -> size_t {
+  using traits = float_traits<Float>;
+  auto bits = traits::to_bits(value);
+  auto bin_exp = traits::get_exp(bits);
+  auto bin_sig = traits::get_sig(bits);
+
+  writer w = {out, out + n, 0};
+  if (traits::is_negative(bits)) w.write('-');
+
+  if FMT_ZMIJ_UNLIKELY (!traits::is_normal(bin_exp)) {
+    if (bin_exp != 0) return w.write(bin_sig != 0 ? "nan" : "inf", 3);
+    // Zero has exponent 0 and subnormals the minimum one.
+    bin_exp = bin_sig == 0 ? traits::exp_bias : 1;
+  } else {
+    bin_sig = bin_sig | traits::implicit_bit;
+  }
+  bin_exp -= traits::exp_bias;
+
+  // Put the leading digit in the top nibble and the fraction below it, so hex
+  // digits can be read off the top and a rounding carry reaches the leading
+  // digit, e.g. 0x1.f8p+0 rounds to 0x2.0p+0 like glibc's printf.
+  constexpr int width = int(sizeof(bin_sig)) * 8;
+  bin_sig = bin_sig << (width - 4 - traits::num_sig_bits);
+
+  // Round to `precision` hex digits, ties to even: bias by (half - 1 + lsb)
+  // then truncate, where lsb is the low bit of the retained part.
+  int keep = precision * 4;
+  if (keep < traits::num_sig_bits) {
+    int drop = width - 4 - keep;
+    auto half = decltype(bin_sig)(1) << (drop - 1);
+    auto lsb = (bin_sig >> drop) & 1;
+    bin_sig = ((bin_sig + (half - 1 + lsb)) >> drop) << drop;
+  }
+
+  if (prefix) w.write("0x", 2);
+  w.write("0123456789abcdef"[uint64_t(bin_sig >> (width - 4))]);
+  bin_sig = bin_sig << 4;
+
+  if (precision > 0) {
+    w.write('.');
+    int i = 0;
+    do {
+      w.write("0123456789abcdef"[uint64_t(bin_sig >> (width - 4))]);
+      bin_sig = bin_sig << 4;
+      ++i;
+    } while (bin_sig != 0);
+    w.write_zeros(precision - i);
+  }
+
+  char exp[8];
+  return w.write(exp, int(write_hex_exp(exp, int(bin_exp)) - exp));
+}
 
 // long_double has no explicit instantiations when long double == double or the
 // long double API isn't provided, so forward its detail functions to double.
@@ -1414,20 +1410,6 @@ template <>
 inline auto to_decimal_big(long_double value) noexcept -> dec_fp<uint128_t> {
   dec_fp<> dec = to_decimal(double(value));
   return {dec.sig, dec.exp, dec.negative};
-}
-// There is no write_big for double, so route shortest through write.
-template <>
-inline auto write_big(char* out, size_t n, long_double value) noexcept
-    -> size_t {
-  char buffer[double_buffer_size];
-  size_t size = size_t(write(buffer, double(value)) - buffer);
-  memcpy(out, buffer, size < n ? size : n);
-  return size;
-}
-template <>
-inline auto write_big(char* out, size_t n, long_double value, int precision,
-                      format fmt) noexcept -> size_t {
-  return write_big(out, n, double(value), precision, fmt);
 }
 template <>
 inline auto write_hex(char* buffer, long_double value, bool prefix) noexcept
@@ -1440,22 +1422,6 @@ inline auto write_hex(char* out, size_t n, long_double value, int precision,
   return write_hex(out, n, double(value), precision, prefix);
 }
 #endif  // LDBL_MANT_DIG == DBL_MANT_DIG || !FMT_ZMIJ_USE_LONG_DOUBLE
-
-// Returns the past-the-end pointer after writing min(size, n) chars to `out`.
-constexpr auto clamp_end(char* out, size_t size, size_t n) noexcept -> char* {
-  return out + (size < n ? size : n);
-}
-
-// Copies the result in [`buffer`, `end`) to `out`, truncating after `n` chars,
-// and returns the past-the-end pointer.
-inline FMT_CONSTEXPR20 auto copy_clamped(char* out, size_t n,
-                                         const char* buffer,
-                                         const char* end) noexcept -> char* {
-  size_t size = size_t(end - buffer);
-  if (is_constant_evaluated()) return copy_n(out, buffer, size < n ? size : n);
-  memcpy(out, buffer, size < n ? size : n);
-  return clamp_end(out, size, n);
-}
 
 // Writes 8 (uint32_t) or 16 (uint64_t) zero-padded digits and returns the
 // length of the field excluding trailing zeros.
@@ -1476,220 +1442,6 @@ inline auto to_decimal(double value) noexcept -> dec_fp<> {
 inline auto to_decimal(long_double value) noexcept
     -> dec_fp<detail::uint128_t> {
   return detail::to_decimal_big(value);
-}
-
-/// Buffer sizes for the write* functions, usable in generic code as
-/// buffer_sizes<Float>::shortest, ::scientific, ::fixed, and ::hex.
-/// `scientific` assumes precision up to 17 and `fixed` up to 18; long double
-/// sets its own bounds below. Larger precision must be sized by the caller.
-template <typename Float> struct buffer_sizes;
-
-template <> struct buffer_sizes<float> {
-  static constexpr size_t shortest = float_buffer_size;  // write
-  static constexpr size_t scientific = 24;  // write_scientific (and general)
-  static constexpr size_t fixed = 59;       // write_fixed
-  static constexpr size_t hex = 16;         // write_hex
-};
-template <> struct buffer_sizes<double> {
-  static constexpr size_t shortest = double_buffer_size;  // write
-  static constexpr size_t scientific = 25;  // write_scientific (and general)
-  static constexpr size_t fixed = 329;      // write_fixed
-  static constexpr size_t hex = 24;         // write_hex
-};
-// long double: `scientific` is sized to round-trip: precision 35 (scientific)
-// or 36 (general). `fixed` is omitted as it would need an impractical buffer,
-// so callers must size fixed output themselves.
-template <> struct buffer_sizes<long_double> {
-  static constexpr size_t shortest = long_double_buffer_size;  // write
-  static constexpr size_t scientific = 44;  // write_scientific (and general)
-  // Worst case is IEEE binary128: 1 sign + "0x1." + 28 digits + "p+16383".
-  static constexpr size_t hex = 40;  // write_hex
-};
-
-/// Writes the shortest correctly rounded decimal representation of `value` to
-/// `out`, without a null terminator.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written.
-inline FMT_CONSTEXPR20 auto write(char* out, size_t n, double value) noexcept
-    -> char* {
-  if (detail::is_constant_evaluated())
-    return detail::clamp_end(out, detail::write_constexpr(out, n, value), n);
-  char buffer[double_buffer_size];
-  if (n >= sizeof(buffer)) return detail::write(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write(buffer, value));
-}
-
-inline FMT_CONSTEXPR20 auto write(char* out, size_t n, float value) noexcept
-    -> char* {
-  if (detail::is_constant_evaluated())
-    return detail::clamp_end(out, detail::write_constexpr(out, n, value), n);
-  char buffer[float_buffer_size];
-  if (n >= sizeof(buffer)) return detail::write(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write(buffer, value));
-}
-
-inline auto write(char* out, size_t n, long_double value) noexcept -> char* {
-  if (LDBL_MANT_DIG == DBL_MANT_DIG) return write(out, n, double(value));
-  return detail::clamp_end(out, detail::write_big(out, n, value), n);
-}
-
-/// Writes `value` in scientific format with `precision` digits after the
-/// decimal point (e.g. 1.234e+05) to `out`, without a null terminator, like
-/// printf's %e. A negative `precision` defaults to 6.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written. The `long double`
-/// overload returns nullptr on allocation failure.
-inline FMT_CONSTEXPR20 auto write_scientific(char* out, size_t n, double value,
-                                             int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision >= 18 || detail::is_constant_evaluated()) {
-    auto size = detail::write_big(out, n, value, precision, format::scientific);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<double>::scientific];
-  if (n >= sizeof(buffer))
-    return detail::write_scientific(out, value, precision + 1);
-  return detail::copy_clamped(
-      out, n, buffer, detail::write_scientific(buffer, value, precision + 1));
-}
-
-inline FMT_CONSTEXPR20 auto write_scientific(char* out, size_t n, float value,
-                                             int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision >= 18 || detail::is_constant_evaluated()) {
-    auto size =
-        detail::write_big(out, n, double(value), precision, format::scientific);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<float>::scientific];
-  if (n >= sizeof(buffer))
-    return detail::write_scientific(out, value, precision + 1);
-  return detail::copy_clamped(
-      out, n, buffer, detail::write_scientific(buffer, value, precision + 1));
-}
-
-inline auto write_scientific(char* out, size_t n, long_double value,
-                             int precision) noexcept -> char* {
-  if (double(value) == value)
-    return write_scientific(out, n, double(value), precision);
-  if (precision < 0) precision = 6;
-  auto size = detail::write_big(out, n, value, precision, format::scientific);
-  return size != 0 ? detail::clamp_end(out, size, n) : nullptr;
-}
-
-/// Writes `value` in general format with up to `precision` significant digits
-/// and no trailing zeros (e.g. 1.5 or 1.5e+20) to `out`, without a null
-/// terminator. Fixed notation is used when `value`'s decimal exponent is in
-/// [-4, precision), and scientific otherwise. A negative `precision` defaults
-/// to 6 and zero is treated as 1, matching printf.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written. The `long double`
-/// overload returns nullptr on allocation failure.
-inline FMT_CONSTEXPR20 auto write_general(char* out, size_t n, double value,
-                                          int precision) noexcept -> char* {
-  if (precision <= 1) precision = precision < 0 ? 6 : 1;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size = detail::write_big(out, n, value, precision, format::general);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<double>::scientific];
-  if (n >= sizeof(buffer)) return detail::write_general(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_general(buffer, value, precision));
-}
-
-inline FMT_CONSTEXPR20 auto write_general(char* out, size_t n, float value,
-                                          int precision) noexcept -> char* {
-  if (precision <= 1) precision = precision < 0 ? 6 : 1;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size =
-        detail::write_big(out, n, double(value), precision, format::general);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<float>::scientific];
-  if (n >= sizeof(buffer)) return detail::write_general(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_general(buffer, value, precision));
-}
-
-inline auto write_general(char* out, size_t n, long_double value,
-                          int precision) noexcept -> char* {
-  if (double(value) == value)
-    return write_general(out, n, double(value), precision);
-  if (precision <= 1) precision = precision < 0 ? 6 : 1;
-  auto size = detail::write_big(out, n, value, precision, format::general);
-  return size != 0 ? detail::clamp_end(out, size, n) : nullptr;
-}
-
-/// Writes `value` in fixed notation with exactly `precision` digits after the
-/// decimal point (e.g. 1.500) to `out`, without a null terminator. The result
-/// is the exact value correctly rounded (ties to even), matching printf's %f.
-/// A negative `precision` defaults to 6.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written. The `long double`
-/// overload returns nullptr on allocation failure.
-inline FMT_CONSTEXPR20 auto write_fixed(char* out, size_t n, double value,
-                                        int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size = detail::write_big(out, n, value, precision, format::fixed);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<double>::fixed];
-  if (n >= sizeof(buffer)) return detail::write_fixed(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_fixed(buffer, value, precision));
-}
-
-inline FMT_CONSTEXPR20 auto write_fixed(char* out, size_t n, float value,
-                                        int precision) noexcept -> char* {
-  if (precision < 0) precision = 6;
-  if (precision > 18 || detail::is_constant_evaluated()) {
-    auto size =
-        detail::write_big(out, n, double(value), precision, format::fixed);
-    return detail::clamp_end(out, size, n);
-  }
-  char buffer[buffer_sizes<float>::fixed];
-  if (n >= sizeof(buffer)) return detail::write_fixed(out, value, precision);
-  return detail::copy_clamped(out, n, buffer,
-                              detail::write_fixed(buffer, value, precision));
-}
-
-inline auto write_fixed(char* out, size_t n, long_double value,
-                        int precision) noexcept -> char* {
-  if (double(value) == value)
-    return write_fixed(out, n, double(value), precision);
-  if (precision < 0) precision = 6;
-  auto size = detail::write_big(out, n, value, precision, format::fixed);
-  return size != 0 ? detail::clamp_end(out, size, n) : nullptr;
-}
-
-/// Writes `value` in hexadecimal floating-point notation (like printf's %a) in
-/// its shortest form (e.g. -0x1.8p+1) to `out`, without a null terminator.
-///
-/// Returns a pointer past the last character written; if the representation
-/// exceeds `n` characters, only the first `n` are written.
-inline FMT_CONSTEXPR20 auto write_hex(char* out, size_t n,
-                                      double value) noexcept -> char* {
-  char buffer[buffer_sizes<double>::hex];
-  if (n >= sizeof(buffer)) return detail::write_hex(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write_hex(buffer, value));
-}
-
-inline FMT_CONSTEXPR20 auto write_hex(char* out, size_t n, float value) noexcept
-    -> char* {
-  return write_hex(out, n, double(value));
-}
-
-inline auto write_hex(char* out, size_t n, long_double value) noexcept
-    -> char* {
-  char buffer[buffer_sizes<long_double>::hex];
-  if (n >= sizeof(buffer)) return detail::write_hex(out, value);
-  return detail::copy_clamped(out, n, buffer, detail::write_hex(buffer, value));
 }
 
 }  // namespace zmij
@@ -1786,21 +1538,6 @@ FMT_INLINE void assume(bool condition) {
 }
 
 // Attempts to reserve space for n extra characters in the output range.
-// Returns a pointer to the reserved range or a reference to it.
-template <typename OutputIt,
-          FMT_ENABLE_IF(is_back_insert_iterator<OutputIt>::value&&
-                            is_contiguous<typename OutputIt::container>::value)>
-#if FMT_CLANG_VERSION >= 307 && !FMT_ICC_VERSION
-__attribute__((no_sanitize("undefined")))
-#endif
-FMT_CONSTEXPR20 inline auto reserve(OutputIt it, size_t n) ->
-    typename OutputIt::value_type* {
-  auto& c = get_container(it);
-  size_t size = c.size();
-  c.resize(size + n);
-  return &c[size];
-}
-
 template <typename T>
 FMT_CONSTEXPR20 inline auto reserve(basic_appender<T> it, size_t n)
     -> basic_appender<T> {
@@ -1813,10 +1550,6 @@ template <typename Iterator>
 constexpr auto reserve(Iterator& it, size_t) -> Iterator& {
   return it;
 }
-
-template <typename OutputIt>
-using reserve_iterator =
-    remove_reference_t<decltype(reserve(std::declval<OutputIt&>(), 0))>;
 
 template <typename T, typename OutputIt>
 constexpr auto to_pointer(OutputIt, size_t) -> T* {
@@ -1835,20 +1568,6 @@ FMT_CONSTEXPR20 auto to_pointer(basic_appender<T> it, size_t n) -> T* {
   if (buf.capacity() < size + n) return nullptr;
   buf.try_resize(size + n);
   return buf.data() + size;
-}
-
-template <typename OutputIt,
-          FMT_ENABLE_IF(is_back_insert_iterator<OutputIt>::value&&
-                            is_contiguous<typename OutputIt::container>::value)>
-inline auto base_iterator(OutputIt it,
-                          typename OutputIt::container_type::value_type*)
-    -> OutputIt {
-  return it;
-}
-
-template <typename Iterator>
-constexpr auto base_iterator(Iterator, Iterator it) -> Iterator {
-  return it;
 }
 
 // <algorithm> is spectacularly slow to compile in C++20 so use a simple fill_n
@@ -1897,21 +1616,10 @@ FMT_CONSTEXPR FMT_NOINLINE auto copy_noinline(InputIt begin, InputIt end,
 
 // A public domain branchless UTF-8 decoder by Christopher Wellons:
 // https://github.com/skeeto/branchless-utf8
-/* Decode the next character, c, from s, reporting errors in e.
- *
- * Since this is a branchless decoder, four bytes will be read from the
- * buffer regardless of the actual length of the next character. This
- * means the buffer _must_ have at least three bytes of zero padding
- * following the end of the data stream.
- *
- * Errors are reported in e, which will be non-zero if the parsed
- * character was somehow invalid: invalid byte sequence, non-canonical
- * encoding, or a surrogate half.
- *
- * The function returns a pointer to the next character. When an error
- * occurs, this pointer will be a guess that depends on the particular
- * error, but it will always advance at least one byte.
- */
+// Decodes the next code point from s into c and returns a pointer past it, or
+// at least one byte ahead on error. Reads four bytes, so s must be followed by
+// at least three bytes of zero padding. e is nonzero on an invalid sequence,
+// a non-canonical encoding or a surrogate half.
 FMT_CONSTEXPR inline auto utf8_decode(const char* s, uint32_t* c, int* e)
     -> const char* {
   constexpr int masks[] = {0x00, 0x7f, 0x1f, 0x0f, 0x07};
@@ -2311,9 +2019,6 @@ class basic_memory_buffer : public detail::buffer<T> {
   }
 
  public:
-  using value_type = T;
-  using const_reference = const T&;
-
   FMT_CONSTEXPR explicit basic_memory_buffer(
       const Allocator& alloc = Allocator())
       : detail::buffer<T>(grow), alloc_(alloc) {
@@ -2466,9 +2171,7 @@ FMT_END_EXPORT
 namespace detail {
 FMT_API auto write_console(int fd, string_view text) -> bool;
 FMT_API void print(FILE*, string_view);
-}  // namespace detail
 
-namespace detail {
 template <typename Char, size_t N> struct fixed_string {
   FMT_CONSTEXPR fixed_string(const Char (&s)[N]) {
     detail::copy<Char, const Char*, Char*>(static_cast<const Char*>(s), s + N,
@@ -2566,7 +2269,7 @@ template <typename T> FMT_CONSTEXPR auto count_digits_fallback(T n) -> int {
     count += 4;
   }
 }
-// It is a separate function rather than a part of count_digits to workaround
+// The do_count_digits overloads are separate from count_digits to work around
 // the lack of static constexpr in constexpr functions.
 inline auto do_count_digits(uint64_t n) -> int {
   // This has comparable performance to the version by Kendall Willets
@@ -2607,8 +2310,6 @@ FMT_CONSTEXPR auto count_digits(UInt n) -> int {
   }(n);
 }
 
-// It is a separate function rather than a part of count_digits to workaround
-// the lack of static constexpr in constexpr functions.
 FMT_INLINE auto do_count_digits(uint32_t n) -> int {
 // An optimization by Kendall Willets from https://bit.ly/3uOIQrB.
 // This increments the upper 32 bits (log10(T) - 1) when >= T is added.
@@ -2652,22 +2353,20 @@ template <typename Char> struct thousands_sep_result {
 template <typename Char>
 FMT_API auto thousands_sep_impl(locale_ref loc) -> thousands_sep_result<Char>;
 template <typename Char>
-inline auto thousands_sep(locale_ref loc) -> thousands_sep_result<Char> {
-  auto result = thousands_sep_impl<char>(loc);
-  return {std::move(result.grouping), Char(result.thousands_sep)};
-}
-template <>
-inline auto thousands_sep(locale_ref loc) -> thousands_sep_result<wchar_t> {
-  return thousands_sep_impl<wchar_t>(loc);
-}
+FMT_API FMT_NOINLINE auto decimal_point_impl(locale_ref loc) -> Char;
+
+// The locale functions are only instantiated for char and wchar_t.
+template <typename Char>
+using locale_char_t =
+    conditional_t<std::is_same<Char, wchar_t>::value, wchar_t, char>;
 
 template <typename Char>
-FMT_API FMT_NOINLINE auto decimal_point_impl(locale_ref loc) -> Char;
-template <typename Char> inline auto decimal_point(locale_ref loc) -> Char {
-  return Char(decimal_point_impl<char>(loc));
+inline auto thousands_sep(locale_ref loc) -> thousands_sep_result<Char> {
+  auto result = thousands_sep_impl<locale_char_t<Char>>(loc);
+  return {std::move(result.grouping), Char(result.thousands_sep)};
 }
-template <> inline auto decimal_point(locale_ref loc) -> wchar_t {
-  return decimal_point_impl<wchar_t>(loc);
+template <typename Char> inline auto decimal_point(locale_ref loc) -> Char {
+  return Char(decimal_point_impl<locale_char_t<Char>>(loc));
 }
 
 #if FMT_USE_LOCALE
@@ -2923,7 +2622,7 @@ class utf8_to_utf16 {
   inline auto str() const -> std::wstring { return {&buffer_[0], size()}; }
 };
 
-enum class to_utf8_error_policy { abort, replace, wtf };
+enum class to_utf8_error_policy { abort, wtf };
 
 inline void to_utf8_3bytes(buffer<char>& buf, uint32_t cp) {
   buf.push_back(static_cast<char>(0xe0 | (cp >> 12)));
@@ -2971,13 +2670,8 @@ template <typename WChar, typename Buffer = memory_buffer> class to_utf8 {
         // Handle a surrogate pair.
         ++p;
         if (p == s.end() || (c & 0xfc00) != 0xd800 || (*p & 0xfc00) != 0xdc00) {
-          switch (policy) {
-          case to_utf8_error_policy::abort: return false;
-          case to_utf8_error_policy::replace:
-            buf.append(string_view("\xEF\xBF\xBD"));
-            break;
-          case to_utf8_error_policy::wtf: to_utf8_3bytes(buf, c); break;
-          }
+          if (policy == to_utf8_error_policy::abort) return false;
+          to_utf8_3bytes(buf, c);
           --p;
           continue;
         }
@@ -3048,43 +2742,9 @@ FMT_CONSTEXPR auto write_exponent(int exp, OutputIt out) -> OutputIt {
   return out;
 }
 
-// A floating-point number f * pow(2, e) where F is an unsigned type.
-template <typename F> struct basic_fp {
-  F f;
-  int e;
-
-  constexpr basic_fp() : f(0), e(0) {}
-
-  // Constructs fp from an IEEE754 floating-point number.
-  template <typename Float> FMT_CONSTEXPR basic_fp(Float n) { assign(n); }
-
-  // Assigns n to this and return true iff predecessor is closer than successor.
-  template <typename Float, FMT_ENABLE_IF(!is_double_double<Float>::value)>
-  FMT_CONSTEXPR auto assign(Float n) -> bool {
-    using traits = zmij::detail::float_traits<Float>;
-    auto bits = traits::to_bits(n);
-    f = static_cast<F>(traits::get_sig(bits));
-    auto biased_e = static_cast<int>(traits::get_exp(bits));
-    // The predecessor is closer if n is a normalized power of 2 (f == 0)
-    // other than the smallest normalized number (biased_e > 1). get_sig
-    // excludes x87's explicit integer bit.
-    auto is_predecessor_closer = f == 0 && biased_e > 1;
-    if (biased_e == 0)
-      biased_e = 1;  // Subnormals use biased exponent 1 (min exponent).
-    else
-      f += static_cast<F>(traits::implicit_bit);
-    e = biased_e - traits::exp_offset;
-    return is_predecessor_closer;
-  }
-
-  template <typename Float, FMT_ENABLE_IF(is_double_double<Float>::value)>
-  FMT_CONSTEXPR auto assign(Float n) -> bool {
-    static_assert(std::numeric_limits<double>::is_iec559, "unsupported FP");
-    return assign(static_cast<double>(n));
-  }
-};
-
-template <typename T, bool doublish = num_bits<T>() == num_bits<double>()>
+// IBM double-double isn't IEEE 754, so it is formatted as double.
+template <typename T, bool doublish = num_bits<T>() == num_bits<double>() ||
+                                      is_double_double<T>::value>
 using convert_float_result =
     conditional_t<std::is_same<T, float>::value || doublish, double, T>;
 
@@ -3125,7 +2785,7 @@ FMT_CONSTEXPR auto write_padded(OutputIt out, const format_specs& specs,
   if (left_padding != 0) it = fill<Char>(it, left_padding, specs);
   it = f(it);
   if (right_padding != 0) it = fill<Char>(it, right_padding, specs);
-  return base_iterator(out, it);
+  return it;
 }
 
 template <typename Char, align default_align = align::left, typename OutputIt,
@@ -3135,21 +2795,14 @@ constexpr auto write_padded(OutputIt out, const format_specs& specs,
   return write_padded<Char, default_align>(out, specs, size, size, f);
 }
 
-template <typename Char, align default_align = align::left, typename OutputIt,
-          typename InputChar>
-FMT_CONSTEXPR auto write_bytes(OutputIt out, basic_string_view<InputChar> bytes,
-                               const format_specs& specs = {}) -> OutputIt {
-  return write_padded<Char, default_align>(
-      out, specs, bytes.size(), [bytes](reserve_iterator<OutputIt> it) {
-        const InputChar* data = bytes.data();
-        return copy<Char>(data, data + bytes.size(), it);
-      });
-}
-
 template <typename Char, align default_align = align::left, typename OutputIt>
 FMT_CONSTEXPR auto write_bytes(OutputIt out, string_view bytes,
                                const format_specs& specs = {}) -> OutputIt {
-  return write_bytes<Char, default_align, OutputIt, char>(out, bytes, specs);
+  return write_padded<Char, default_align>(
+      out, specs, bytes.size(), [bytes](OutputIt it) {
+        const char* data = bytes.data();
+        return copy<Char>(data, data + bytes.size(), it);
+      });
 }
 
 template <typename Char, typename OutputIt, typename UIntPtr>
@@ -3157,13 +2810,13 @@ auto write_ptr(OutputIt out, UIntPtr value, const format_specs* specs)
     -> OutputIt {
   int num_digits = count_digits<4>(value);
   auto size = to_unsigned(num_digits) + size_t(2);
-  auto write = [=](reserve_iterator<OutputIt> it) {
+  auto write = [=](OutputIt it) {
     *it++ = static_cast<Char>('0');
     *it++ = static_cast<Char>('x');
     return format_base2e<Char>(4, it, value, num_digits);
   };
   return specs ? write_padded<Char, align::right>(out, *specs, size, write)
-               : base_iterator(out, write(reserve(out, size)));
+               : write(reserve(out, size));
 }
 
 // Returns true iff the code point cp is printable.
@@ -3222,21 +2875,12 @@ auto write_escaped_cp(OutputIt out, const find_escape_result<Char>& escape)
     -> OutputIt {
   auto c = static_cast<Char>(escape.cp);
   switch (escape.cp) {
-  case '\n':
-    *out++ = static_cast<Char>('\\');
-    c = static_cast<Char>('n');
-    break;
-  case '\r':
-    *out++ = static_cast<Char>('\\');
-    c = static_cast<Char>('r');
-    break;
-  case '\t':
-    *out++ = static_cast<Char>('\\');
-    c = static_cast<Char>('t');
-    break;
-  case '"':  FMT_FALLTHROUGH;
-  case '\'': FMT_FALLTHROUGH;
-  case '\\': *out++ = static_cast<Char>('\\'); break;
+  case '\n': c = static_cast<Char>('n'); break;
+  case '\r': c = static_cast<Char>('r'); break;
+  case '\t': c = static_cast<Char>('t'); break;
+  case '"':
+  case '\'':
+  case '\\': break;
   default:
     if (escape.cp < 0x100) return write_codepoint<2, Char>(out, 'x', escape.cp);
     if (escape.cp < 0x10000)
@@ -3250,6 +2894,7 @@ auto write_escaped_cp(OutputIt out, const find_escape_result<Char>& escape)
     }
     return out;
   }
+  *out++ = static_cast<Char>('\\');
   *out++ = c;
   return out;
 }
@@ -3300,12 +2945,11 @@ FMT_CONSTEXPR auto write_char(OutputIt out, Char value,
     size = to_unsigned(end - begin);
   }
 
-  return write_padded<Char>(out, specs, size,
-                            [=](reserve_iterator<OutputIt> it) {
-                              if (is_debug) return copy<Char>(begin, end, it);
-                              *it++ = value;
-                              return it;
-                            });
+  return write_padded<Char>(out, specs, size, [=](OutputIt it) {
+    if (is_debug) return copy<Char>(begin, end, it);
+    *it++ = value;
+    return it;
+  });
 }
 
 template <typename Char> class digit_grouping {
@@ -3449,7 +3093,7 @@ auto write_int(OutputIt out, UInt value, unsigned prefix,
   auto sp = size_padding(num_digits + grouping.count_separators(num_digits),
                          prefix, specs);
   return write_padded<Char, align::right>(
-      out, specs, sp.size, [&](reserve_iterator<OutputIt> it) {
+      out, specs, sp.size, [&](OutputIt it) {
         for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
           *it++ = static_cast<Char>(p & 0xff);
         it = detail::fill_n(it, sp.padding, static_cast<Char>('0'));
@@ -3495,7 +3139,6 @@ template <typename Char = char> struct loc_writer {
   const format_specs& specs;
   std::basic_string<Char> sep;
   std::string grouping;
-  std::basic_string<Char> decimal_point;
 
   template <typename T, FMT_ENABLE_IF(is_integer<T>::value)>
   auto operator()(T value) -> bool {
@@ -3562,12 +3205,12 @@ FMT_CONSTEXPR FMT_INLINE auto write_int(OutputIt out, write_int_arg<T> arg,
     auto it = reserve(out, to_unsigned(num_digits) + (prefix >> 24));
     for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
       *it++ = static_cast<Char>(p & 0xff);
-    return base_iterator(out, copy<Char>(begin, end, it));
+    return copy<Char>(begin, end, it);
   }
   auto sp = size_padding(num_digits, prefix, specs);
   unsigned padding = sp.padding;
   return write_padded<Char, align::right>(
-      out, specs, sp.size, [=](reserve_iterator<OutputIt> it) {
+      out, specs, sp.size, [=](OutputIt it) {
         for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
           *it++ = static_cast<Char>(p & 0xff);
         it = detail::fill_n(it, padding, static_cast<Char>('0'));
@@ -3671,7 +3314,7 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
   }
 
   struct bounded_output_iterator {
-    reserve_iterator<OutputIt> underlying_iterator;
+    OutputIt underlying_iterator;
     size_t bound;
 
     FMT_CONSTEXPR auto operator*() -> bounded_output_iterator& { return *this; }
@@ -3690,13 +3333,11 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
     }
   };
 
-  return write_padded<char>(
-      out, specs, size, display_width, [=](reserve_iterator<OutputIt> it) {
-        return is_debug
-                   ? write_escaped_string(bounded_output_iterator{it, size}, s)
-                         .underlying_iterator
-                   : copy<char>(s.data(), s.data() + size, it);
-      });
+  return write_padded<char>(out, specs, size, display_width, [=](OutputIt it) {
+    return is_debug ? write_escaped_string(bounded_output_iterator{it, size}, s)
+                          .underlying_iterator
+                    : copy<char>(s.data(), s.data() + size, it);
+  });
 }
 
 template <typename Char, typename OutputIt,
@@ -3715,11 +3356,10 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> s,
     size = buf.count();
   }
 
-  return write_padded<Char>(
-      out, specs, size, [=](reserve_iterator<OutputIt> it) {
-        return is_debug ? write_escaped_string(it, s)
-                        : copy<Char>(data, data + size, it);
-      });
+  return write_padded<Char>(out, specs, size, [=](OutputIt it) {
+    return is_debug ? write_escaped_string(it, s)
+                    : copy<Char>(data, data + size, it);
+  });
 }
 
 template <typename Char, typename OutputIt>
@@ -3761,32 +3401,21 @@ template <typename Char>
 FMT_CONSTEXPR auto parse_align(const Char* begin, const Char* end,
                                format_specs& specs) -> const Char* {
   FMT_ASSERT(begin != end, "");
-  auto alignment = align::none;
   auto p = begin + code_point_length(begin);
   if (end - p <= 0) p = begin;
-  for (;;) {
-    switch (to_ascii(*p)) {
-    case '<': alignment = align::left; break;
-    case '>': alignment = align::right; break;
-    case '^': alignment = align::center; break;
+  auto alignment = parse_align(to_ascii(*p));
+  if (alignment != align::none && p != begin) {
+    auto c = *begin;
+    if (c == '}') return begin;
+    if (c == '{') {
+      report_error("invalid fill character '{'");
+      return begin;
     }
-    if (alignment != align::none) {
-      if (p != begin) {
-        auto c = *begin;
-        if (c == '}') return begin;
-        if (c == '{') {
-          report_error("invalid fill character '{'");
-          return begin;
-        }
-        specs.set_fill(basic_string_view<Char>(begin, to_unsigned(p - begin)));
-        begin = p + 1;
-      } else {
-        ++begin;
-      }
-      break;
-    }
-    if (p == begin) break;
-    p = begin;
+    specs.set_fill(basic_string_view<Char>(begin, to_unsigned(p - begin)));
+    begin = p + 1;
+  } else {
+    alignment = parse_align(to_ascii(*begin));
+    if (alignment != align::none) ++begin;
   }
   specs.set_align(alignment);
   return begin;
@@ -3803,11 +3432,10 @@ FMT_CONSTEXPR20 auto write_nonfinite(OutputIt out, bool isnan,
   const bool is_zero_fill =
       specs.fill_size() == 1 && specs.fill_unit<Char>() == '0';
   if (is_zero_fill) specs.set_fill(' ');
-  return write_padded<Char, align::right>(
-      out, specs, size, [=](reserve_iterator<OutputIt> it) {
-        if (s != sign::none) *it++ = detail::getsign<Char>(s);
-        return copy<Char>(str, str + str_size, it);
-      });
+  return write_padded<Char, align::right>(out, specs, size, [=](OutputIt it) {
+    if (s != sign::none) *it++ = detail::getsign<Char>(s);
+    return copy<Char>(str, str + str_size, it);
+  });
 }
 
 // A decimal floating-point number significand * pow(10, exp).
@@ -3947,7 +3575,7 @@ FMT_CONSTEXPR20 auto write_fixed(OutputIt out, const DecimalFP& f,
                                  int significand_size, Char decimal_point,
                                  const format_specs& specs, sign s,
                                  locale_ref loc = {}) -> OutputIt {
-  using iterator = reserve_iterator<OutputIt>;
+  using iterator = OutputIt;
 
   const bool fixed = specs.type() == presentation_type::fixed;
   int exp = f.exponent + significand_size;
@@ -4033,7 +3661,7 @@ FMT_CONSTEXPR20 auto do_write_float(OutputIt out, const DecimalFP& f,
   }
   size += (point ? 1 : 0) + compute_exp_size(exp);
   char exp_char = specs.upper() ? 'E' : 'e';
-  auto write = [=](reserve_iterator<OutputIt> it) {
+  auto write = [=](OutputIt it) {
     if (s != sign::none) *it++ = detail::getsign<Char>(s);
     // Insert a decimal point after the first digit and add an exponent.
     it = write_significand(it, f.significand, significand_size, 1, point);
@@ -4044,7 +3672,7 @@ FMT_CONSTEXPR20 auto do_write_float(OutputIt out, const DecimalFP& f,
   size_t usize = static_cast<size_t>(size);
   return specs.width > 0
              ? write_padded<Char, align::right>(out, specs, usize, write)
-             : base_iterator(out, write(reserve(out, usize)));
+             : write(reserve(out, usize));
 }
 
 template <typename Char, typename OutputIt, typename DecimalFP>
@@ -4107,471 +3735,39 @@ inline FMT_CONSTEXPR20 void adjust_precision(int& precision, int exp10) {
   precision += exp10;
 }
 
-class bigint {
- private:
-  // A bigint is a number in the form bigit_[N - 1] ... bigit_[0] * 32^exp_.
-  using bigit = uint32_t;  // A big digit.
-  using double_bigit = uint64_t;
-  enum { bigit_bits = num_bits<bigit>() };
-  enum { bigits_capacity = 32 };
-  basic_memory_buffer<bigit, bigits_capacity> bigits_;
-  int exp_;
-
-  friend struct formatter<bigint>;
-
-  FMT_CONSTEXPR auto get_bigit(int i) const -> bigit {
-    return i >= exp_ && i < num_bigits() ? bigits_[i - exp_] : 0;
-  }
-
-  FMT_CONSTEXPR void subtract_bigits(int index, bigit other, bigit& borrow) {
-    auto result = double_bigit(bigits_[index]) - other - borrow;
-    bigits_[index] = static_cast<bigit>(result);
-    borrow = static_cast<bigit>(result >> (bigit_bits * 2 - 1));
-  }
-
-  FMT_CONSTEXPR void remove_leading_zeros() {
-    int num_bigits = static_cast<int>(bigits_.size()) - 1;
-    while (num_bigits > 0 && bigits_[num_bigits] == 0) --num_bigits;
-    bigits_.resize(to_unsigned(num_bigits + 1));
-  }
-
-  // Computes *this -= other assuming aligned bigints and *this >= other.
-  FMT_CONSTEXPR void subtract_aligned(const bigint& other) {
-    FMT_ASSERT(other.exp_ >= exp_, "unaligned bigints");
-    FMT_ASSERT(compare(*this, other) >= 0, "");
-    bigit borrow = 0;
-    int i = other.exp_ - exp_;
-    for (size_t j = 0, n = other.bigits_.size(); j != n; ++i, ++j)
-      subtract_bigits(i, other.bigits_[j], borrow);
-    if (borrow != 0) subtract_bigits(i, 0, borrow);
-    FMT_ASSERT(borrow == 0, "");
-    remove_leading_zeros();
-  }
-
-  FMT_CONSTEXPR void multiply(uint32_t value) {
-    bigit carry = 0;
-    const double_bigit wide_value = value;
-    for (size_t i = 0, n = bigits_.size(); i < n; ++i) {
-      double_bigit result = bigits_[i] * wide_value + carry;
-      bigits_[i] = static_cast<bigit>(result);
-      carry = static_cast<bigit>(result >> bigit_bits);
-    }
-    if (carry != 0) bigits_.push_back(carry);
-  }
-
-  template <typename UInt, FMT_ENABLE_IF(std::is_same<UInt, uint64_t>::value ||
-                                         std::is_same<UInt, uint128_t>::value)>
-  FMT_CONSTEXPR void multiply(UInt value) {
-    using half_uint =
-        conditional_t<std::is_same<UInt, uint128_t>::value, uint64_t, uint32_t>;
-    const int shift = num_bits<half_uint>() - bigit_bits;
-    const UInt lower = static_cast<half_uint>(value);
-    const UInt upper = value >> num_bits<half_uint>();
-    UInt carry = 0;
-    for (size_t i = 0, n = bigits_.size(); i < n; ++i) {
-      UInt result = lower * bigits_[i] + static_cast<bigit>(carry);
-      carry = (upper * bigits_[i] << shift) + (result >> bigit_bits) +
-              (carry >> bigit_bits);
-      bigits_[i] = static_cast<bigit>(result);
-    }
-    while (carry != 0) {
-      bigits_.push_back(static_cast<bigit>(carry));
-      carry >>= bigit_bits;
-    }
-  }
-
-  template <typename UInt, FMT_ENABLE_IF(std::is_same<UInt, uint64_t>::value ||
-                                         std::is_same<UInt, uint128_t>::value)>
-  FMT_CONSTEXPR void assign(UInt n) {
-    size_t num_bigits = 0;
-    do {
-      bigits_[num_bigits++] = static_cast<bigit>(n);
-      n >>= bigit_bits;
-    } while (n != 0);
-    bigits_.resize(num_bigits);
-    exp_ = 0;
-  }
-
- public:
-  FMT_CONSTEXPR bigint() : exp_(0) {}
-  explicit bigint(uint64_t n) { assign(n); }
-
-  bigint(const bigint&) = delete;
-  void operator=(const bigint&) = delete;
-
-  FMT_CONSTEXPR void assign(const bigint& other) {
-    auto size = other.bigits_.size();
-    bigits_.resize(size);
-    auto data = other.bigits_.data();
-    copy<bigit>(data, data + size, bigits_.data());
-    exp_ = other.exp_;
-  }
-
-  template <typename Int> FMT_CONSTEXPR void operator=(Int n) {
-    FMT_ASSERT(n > 0, "");
-    assign(uint64_or_128_t<Int>(n));
-  }
-
-  FMT_CONSTEXPR auto num_bigits() const -> int {
-    return static_cast<int>(bigits_.size()) + exp_;
-  }
-
-  FMT_CONSTEXPR auto operator<<=(int shift) -> bigint& {
-    FMT_ASSERT(shift >= 0, "");
-    exp_ += shift / bigit_bits;
-    shift %= bigit_bits;
-    if (shift == 0) return *this;
-    bigit carry = 0;
-    for (size_t i = 0, n = bigits_.size(); i < n; ++i) {
-      bigit c = bigits_[i] >> (bigit_bits - shift);
-      bigits_[i] = (bigits_[i] << shift) + carry;
-      carry = c;
-    }
-    if (carry != 0) bigits_.push_back(carry);
-    return *this;
-  }
-
-  template <typename Int> FMT_CONSTEXPR auto operator*=(Int value) -> bigint& {
-    FMT_ASSERT(value > 0, "");
-    multiply(uint32_or_64_or_128_t<Int>(value));
-    return *this;
-  }
-
-  friend FMT_CONSTEXPR auto compare(const bigint& b1, const bigint& b2) -> int {
-    int num_bigits1 = b1.num_bigits(), num_bigits2 = b2.num_bigits();
-    if (num_bigits1 != num_bigits2) return num_bigits1 > num_bigits2 ? 1 : -1;
-    int i = static_cast<int>(b1.bigits_.size()) - 1;
-    int j = static_cast<int>(b2.bigits_.size()) - 1;
-    int end = i - j;
-    if (end < 0) end = 0;
-    for (; i >= end; --i, --j) {
-      bigit b1_bigit = b1.bigits_[i], b2_bigit = b2.bigits_[j];
-      if (b1_bigit != b2_bigit) return b1_bigit > b2_bigit ? 1 : -1;
-    }
-    if (i != j) return i > j ? 1 : -1;
-    return 0;
-  }
-
-  // Returns compare(lhs1 + lhs2, rhs).
-  friend FMT_CONSTEXPR auto add_compare(const bigint& lhs1, const bigint& lhs2,
-                                        const bigint& rhs) -> int {
-    int max_lhs_bigits = max_of(lhs1.num_bigits(), lhs2.num_bigits());
-    int num_rhs_bigits = rhs.num_bigits();
-    if (max_lhs_bigits + 1 < num_rhs_bigits) return -1;
-    if (max_lhs_bigits > num_rhs_bigits) return 1;
-    double_bigit borrow = 0;
-    int min_exp = min_of(min_of(lhs1.exp_, lhs2.exp_), rhs.exp_);
-    for (int i = num_rhs_bigits - 1; i >= min_exp; --i) {
-      double_bigit sum = double_bigit(lhs1.get_bigit(i)) + lhs2.get_bigit(i);
-      bigit rhs_bigit = rhs.get_bigit(i);
-      if (sum > rhs_bigit + borrow) return 1;
-      borrow = rhs_bigit + borrow - sum;
-      if (borrow > 1) return -1;
-      borrow <<= bigit_bits;
-    }
-    return borrow != 0 ? -1 : 0;
-  }
-
-  // Assigns pow(10, exp) to this bigint.
-  FMT_CONSTEXPR20 void assign_pow10(int exp) {
-    FMT_ASSERT(exp >= 0, "");
-    if (exp == 0) return *this = 1;
-    int bitmask =
-        1 << (num_bits<unsigned>() - clz(static_cast<uint32_t>(exp)) - 1);
-    // pow(10, exp) = pow(5, exp) * pow(2, exp). First compute pow(5, exp) by
-    // repeated squaring and multiplication.
-    *this = 5;
-    bitmask >>= 1;
-    while (bitmask != 0) {
-      square();
-      if ((exp & bitmask) != 0) *this *= 5;
-      bitmask >>= 1;
-    }
-    *this <<= exp;  // Multiply by pow(2, exp) by shifting.
-  }
-
-  FMT_CONSTEXPR20 void square() {
-    int num_bigits = static_cast<int>(bigits_.size());
-    int num_result_bigits = 2 * num_bigits;
-    FMT_INDETERMINATE basic_memory_buffer<bigit, bigits_capacity> n(
-        std::move(bigits_));
-    bigits_.resize(to_unsigned(num_result_bigits));
-    auto sum = uint128_t();
-    for (int bigit_index = 0; bigit_index < num_bigits; ++bigit_index) {
-      // Compute bigit at position bigit_index of the result by adding
-      // cross-product terms n[i] * n[j] such that i + j == bigit_index.
-      for (int i = 0, j = bigit_index; j >= 0; ++i, --j) {
-        // Most terms are multiplied twice which can be optimized in the future.
-        sum += double_bigit(n[i]) * n[j];
-      }
-      bigits_[bigit_index] = static_cast<bigit>(sum);
-      sum >>= num_bits<bigit>();  // Compute the carry.
-    }
-    // Do the same for the top half.
-    for (int bigit_index = num_bigits; bigit_index < num_result_bigits;
-         ++bigit_index) {
-      for (int j = num_bigits - 1, i = bigit_index - j; i < num_bigits;)
-        sum += double_bigit(n[i++]) * n[j--];
-      bigits_[bigit_index] = static_cast<bigit>(sum);
-      sum >>= num_bits<bigit>();
-    }
-    remove_leading_zeros();
-    exp_ *= 2;
-  }
-
-  // If this bigint has a bigger exponent than other, adds trailing zero to make
-  // exponents equal. This simplifies some operations such as subtraction.
-  FMT_CONSTEXPR void align(const bigint& other) {
-    int exp_difference = exp_ - other.exp_;
-    if (exp_difference <= 0) return;
-    int num_bigits = static_cast<int>(bigits_.size());
-    bigits_.resize(to_unsigned(num_bigits + exp_difference));
-    for (int i = num_bigits - 1, j = i + exp_difference; i >= 0; --i, --j)
-      bigits_[j] = bigits_[i];
-    fill_n(bigits_.data(), to_unsigned(exp_difference), 0U);
-    exp_ -= exp_difference;
-  }
-
-  // Divides this bignum by divisor, assigning the remainder to this and
-  // returning the quotient.
-  FMT_CONSTEXPR auto divmod_assign(const bigint& divisor) -> int {
-    FMT_ASSERT(this != &divisor, "");
-    if (compare(*this, divisor) < 0) return 0;
-    FMT_ASSERT(divisor.bigits_[divisor.bigits_.size() - 1u] != 0, "");
-    align(divisor);
-    int quotient = 0;
-    do {
-      subtract_aligned(divisor);
-      ++quotient;
-    } while (compare(*this, divisor) >= 0);
-    return quotient;
-  }
-};
-
-// format_dragon flags.
-enum dragon {
-  predecessor_closer = 1,
-  fixup = 2,  // Run fixup to correct exp10 which can be off by one.
-  fixed = 4,
-};
-
-// Formats a floating-point number using a variation of the Fixed-Precision
-// Positive Floating-Point Printout ((FPP)^2) algorithm by Steele & White:
-// https://fmt.dev/papers/p372-steele.pdf.
-FMT_CONSTEXPR20 inline void format_dragon(basic_fp<uint128_t> value,
-                                          unsigned flags, int num_digits,
-                                          buffer<char>& buf, int& exp10) {
-  FMT_INDETERMINATE bigint numerator;    // 2 * R in (FPP)^2.
-  FMT_INDETERMINATE bigint denominator;  // 2 * S in (FPP)^2.
-  // lower and upper are differences between value and corresponding boundaries.
-  FMT_INDETERMINATE bigint lower;  // (M^- in (FPP)^2).
-  FMT_INDETERMINATE bigint
-      upper_store;          // upper's value if different from lower.
-  bigint* upper = nullptr;  // (M^+ in (FPP)^2).
-  // Shift numerator and denominator by an extra bit or two (if lower boundary
-  // is closer) to make lower and upper integers. This eliminates multiplication
-  // by 2 during later computations.
-  bool is_predecessor_closer = (flags & dragon::predecessor_closer) != 0;
-  int shift = is_predecessor_closer ? 2 : 1;
-  if (value.e >= 0) {
-    numerator = value.f;
-    numerator <<= value.e + shift;
-    lower = 1;
-    lower <<= value.e;
-    if (is_predecessor_closer) {
-      upper_store = 1;
-      upper_store <<= value.e + 1;
-      upper = &upper_store;
-    }
-    denominator.assign_pow10(exp10);
-    denominator <<= shift;
-  } else if (exp10 < 0) {
-    numerator.assign_pow10(-exp10);
-    lower.assign(numerator);
-    if (is_predecessor_closer) {
-      upper_store.assign(numerator);
-      upper_store <<= 1;
-      upper = &upper_store;
-    }
-    numerator *= value.f;
-    numerator <<= shift;
-    denominator = 1;
-    denominator <<= shift - value.e;
-  } else {
-    numerator = value.f;
-    numerator <<= shift;
-    denominator.assign_pow10(exp10);
-    denominator <<= shift - value.e;
-    lower = 1;
-    if (is_predecessor_closer) {
-      upper_store = 1ULL << 1;
-      upper = &upper_store;
-    }
-  }
-  int even = static_cast<int>((value.f & 1) == 0);
-  if (!upper) upper = &lower;
-  bool shortest = num_digits < 0;
-  if ((flags & dragon::fixup) != 0) {
-    // In the shortest mode the upper boundary is included because the output
-    // may round up to the next power of 10. With a given number of digits,
-    // rounding happens after digit generation, so only the value is compared.
-    bool too_high =
-        shortest ? add_compare(numerator, *upper, denominator) + even <= 0
-                 : compare(numerator, denominator) < 0;
-    if (too_high) {
-      --exp10;
-      numerator *= 10;
-      if (num_digits < 0) {
-        lower *= 10;
-        if (upper != &lower) *upper *= 10;
-      }
-    }
-    if ((flags & dragon::fixed) != 0) adjust_precision(num_digits, exp10 + 1);
-  }
-  // Invariant: value == (numerator / denominator) * pow(10, exp10).
-  if (shortest) {
-    // Generate the shortest representation.
-    num_digits = 0;
-    char* data = buf.data();
-    for (;;) {
-      int digit = numerator.divmod_assign(denominator);
-      bool low = compare(numerator, lower) - even < 0;  // numerator <[=] lower.
-      // numerator + upper >[=] pow10:
-      bool high = add_compare(numerator, *upper, denominator) + even > 0;
-      data[num_digits++] = static_cast<char>('0' + digit);
-      if (low || high) {
-        if (!low) {
-          ++data[num_digits - 1];
-        } else if (high) {
-          int result = add_compare(numerator, numerator, denominator);
-          // Round half to even.
-          if (result > 0 || (result == 0 && (digit % 2) != 0))
-            ++data[num_digits - 1];
-        }
-        buf.try_resize(to_unsigned(num_digits));
-        exp10 -= num_digits - 1;
-        return;
-      }
-      numerator *= 10;
-      lower *= 10;
-      if (upper != &lower) *upper *= 10;
-    }
-  }
-  // Generate the given number of digits.
-  exp10 -= num_digits - 1;
-  if (num_digits <= 0) {
-    auto digit = '0';
-    if (num_digits == 0) {
-      denominator *= 10;
-      digit = add_compare(numerator, numerator, denominator) > 0 ? '1' : '0';
-    }
-    buf.push_back(digit);
-    return;
-  }
-  buf.try_resize(to_unsigned(num_digits));
-  for (int i = 0; i < num_digits - 1; ++i) {
-    int digit = numerator.divmod_assign(denominator);
-    buf[i] = static_cast<char>('0' + digit);
-    numerator *= 10;
-  }
-  int digit = numerator.divmod_assign(denominator);
-  auto result = add_compare(numerator, numerator, denominator);
-  if (result > 0 || (result == 0 && (digit % 2) != 0)) {
-    if (digit == 9) {
-      const auto overflow = '0' + 10;
-      buf[num_digits - 1] = overflow;
-      // Propagate the carry.
-      for (int i = num_digits - 1; i > 0 && buf[i] == overflow; --i) {
-        buf[i] = '0';
-        ++buf[i - 1];
-      }
-      if (buf[0] == overflow) {
-        buf[0] = '1';
-        if ((flags & dragon::fixed) != 0)
-          buf.push_back('0');
-        else
-          ++exp10;
-      }
-      return;
-    }
-    ++digit;
-  }
-  buf[num_digits - 1] = static_cast<char>('0' + digit);
-}
-
-// Formats a floating-point number using the hexfloat format.
-template <typename Float, FMT_ENABLE_IF(!is_double_double<Float>::value)>
+// Formats a finite floating-point number using the hexfloat format, without
+// the sign and the 0x prefix.
+template <typename Float>
 FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
                                      buffer<char>& buf) {
-  // float is passed as double to reduce the number of instantiations and to
-  // simplify implementation.
+  // float is passed as double to reduce the number of instantiations.
   static_assert(!std::is_same<Float, float>::value, "");
 
   using traits = zmij::detail::float_traits<Float>;
-  using carrier_uint = typename traits::sig_type;
+  if (traits::is_negative(traits::to_bits(value))) value = -value;
 
-  basic_fp<carrier_uint> f(value);
-  f.e += traits::num_sig_bits;
-  // Reset the exponent for zero to print it as 0x0p+0.
-  if (f.f == 0) f.e = 0;
-
-  const auto num_xdigits = (traits::digits + 3) / 4;
-
-  const auto leading_shift = ((num_xdigits - 1) * 4);
-  const auto leading_mask = carrier_uint(0xF) << leading_shift;
-  const auto leading_xdigit =
-      static_cast<uint32_t>((f.f & leading_mask) >> leading_shift);
-  if (leading_xdigit > 1) f.e -= (32 - clz(leading_xdigit) - 1);
-
-  int print_xdigits = num_xdigits - 1;
-  if (specs.precision >= 0 && print_xdigits > specs.precision) {
-    const int shift = (print_xdigits - specs.precision) * 4;
-    const auto inc = carrier_uint(1) << shift;
-    // Round half to even like printf.
-    f.f += (inc >> 1) - 1 + ((f.f >> shift) & 1);
-
-    // Check x87 long double overflow past its explicit integer bit.
-    if (traits::digits == 64) {
-      const auto overflow_bit = carrier_uint(1) << traits::digits;
-      if ((f.f & overflow_bit) == overflow_bit) {
-        f.f >>= 4;
-        f.e += 4;
-      }
+  // The leading digit, the point, the fraction, an exponent like p-16382 and
+  // the point that alt may add.
+  int num_xdigits =
+      specs.precision >= 0 ? specs.precision : (traits::num_sig_bits + 3) / 4;
+  size_t start = buf.size();
+  buf.try_resize(start + to_unsigned(num_xdigits) + 10);
+  char* p = buf.data() + start;
+  size_t size = specs.precision >= 0
+                    ? zmij::detail::write_hex(p, buf.size() - start, value,
+                                              specs.precision, false)
+                    : to_unsigned(zmij::detail::write_hex(p, value, false) - p);
+  if (specs.alt() && p[1] != '.') {
+    for (size_t i = size; i > 1; --i) p[i] = p[i - 1];
+    p[1] = '.';
+    ++size;
+  }
+  if (specs.upper()) {
+    for (size_t i = 0; i < size; ++i) {
+      if (p[i] >= 'a') p[i] = static_cast<char>(p[i] - ('a' - 'A'));
     }
-
-    print_xdigits = specs.precision;
   }
-
-  char xdigits[num_bits<carrier_uint>() / 4];
-  detail::fill_n(xdigits, sizeof(xdigits), '0');
-  format_base2e(4, xdigits, f.f, num_xdigits, specs.upper());
-
-  // Remove zero tail.
-  while (print_xdigits > 0 && xdigits[print_xdigits] == '0') --print_xdigits;
-
-  buf.push_back(xdigits[0]);
-  if (specs.alt() || print_xdigits > 0 || print_xdigits < specs.precision)
-    buf.push_back('.');
-  buf.append(xdigits + 1, xdigits + 1 + print_xdigits);
-  for (; print_xdigits < specs.precision; ++print_xdigits) buf.push_back('0');
-
-  buf.push_back(specs.upper() ? 'P' : 'p');
-
-  uint32_t abs_e;
-  if (f.e < 0) {
-    buf.push_back('-');
-    abs_e = static_cast<uint32_t>(-f.e);
-  } else {
-    buf.push_back('+');
-    abs_e = static_cast<uint32_t>(f.e);
-  }
-  format_decimal<char>(appender(buf), abs_e, detail::count_digits(abs_e));
-}
-
-template <typename Float, FMT_ENABLE_IF(is_double_double<Float>::value)>
-FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
-                                     buffer<char>& buf) {
-  format_hexfloat(static_cast<double>(value), specs, buf);
+  buf.try_resize(start + size);
 }
 
 template <typename Char, typename OutputIt>
@@ -4582,7 +3778,7 @@ FMT_CONSTEXPR auto write_hexfloat(OutputIt out, string_view s,
                    ? detail::decimal_point<Char>(loc)
                    : Char('.');
   return write_padded<Char, align::right>(
-      out, specs, s.size(), [=](reserve_iterator<OutputIt> it) {
+      out, specs, s.size(), [=](OutputIt it) {
         for (char c : s) *it++ = c == '.' ? point : static_cast<Char>(c);
         return it;
       });
@@ -4596,13 +3792,85 @@ FMT_CONSTEXPR auto write_hexfloat(OutputIt out, string_view s,
 FMT_API auto format_zmij(double value, int& precision, bool fixed,
                          buffer<char>& buf, int& exp) -> bool;
 
+// Formats the shortest representation of a finite nonzero value as digits in
+// buf and returns the exponent of the last one.
+template <typename Float,
+          FMT_ENABLE_IF(zmij::detail::float_traits<Float>::num_bits <= 64)>
+FMT_CONSTEXPR20 auto format_shortest(Float value, buffer<char>& buf) -> int {
+  using traits = zmij::detail::float_traits<Float>;
+  auto bits = traits::to_bits(value);
+  auto bin_exp = static_cast<int>(traits::get_exp(bits));
+  auto bin_sig = static_cast<uint64_t>(traits::get_sig(bits));
+  if (bin_exp != 0)
+    bin_sig |= traits::implicit_bit;
+  else
+    bin_exp = 1;  // Subnormals use biased exponent 1 (min exponent).
+  auto dec =
+      zmij::detail::to_decimal<Float>(bin_sig, bin_exp - traits::exp_offset);
+  while (dec.sig % 10 == 0) {
+    dec.sig /= 10;
+    ++dec.exp;
+  }
+  int num_digits = count_digits(dec.sig);
+  buf.try_resize(to_unsigned(num_digits));
+  format_decimal<char>(buf.data(), dec.sig, num_digits);
+  return dec.exp;
+}
+
+template <typename Float,
+          FMT_ENABLE_IF((zmij::detail::float_traits<Float>::num_bits > 64))>
+auto format_shortest(Float value, buffer<char>& buf) -> int {
+  auto dec = zmij::detail::to_decimal_big(value);
+  while (dec.sig % 10 == 0) {
+    zmij::detail::divmod10(dec.sig);
+    ++dec.exp;
+  }
+  char digits[40];  // A 128-bit significand has at most 39 digits.
+  char* end = digits + sizeof(digits);
+  char* first = end;
+  do {
+    *--first = static_cast<char>('0' + zmij::detail::divmod10(dec.sig));
+  } while (dec.sig != uint128_t(0));
+  buf.append(first, end);
+  return dec.exp;
+}
+
+// Formats value rounded to precision significant digits, or fractional digits
+// if fixed, as digits in buf and returns the exponent of the last one.
+template <typename Float>
+FMT_CONSTEXPR20 auto format_exact(Float value, int precision, bool fixed,
+                                  buffer<char>& buf) -> int {
+  using traits = zmij::detail::float_traits<Float>;
+  // Clamping to the exact digits doesn't change the result and avoids overflow.
+  int max_precision = fixed ? traits::exp_offset : traits::big_digits;
+  basic_memory_buffer<uint32_t, zmij::detail::float_traits<double>::big_limbs>
+      limbs;
+  limbs.try_resize(to_unsigned(traits::big_limbs));
+  // Wide types have more exact digits than a memory buffer allows when fuzzing.
+  struct digit_buffer {
+    char* data;
+    FMT_CONSTEXPR20 digit_buffer()
+        : data(allocator<char>().allocate(to_unsigned(traits::big_digits))) {}
+    FMT_CONSTEXPR20 ~digit_buffer() {
+      allocator<char>().deallocate(data, to_unsigned(traits::big_digits));
+    }
+  } digits;
+  auto dec = zmij::detail::to_decimal_big(
+      value, min_of(precision, max_precision),
+      fixed ? zmij::format::fixed : zmij::format::general, limbs.data(),
+      digits.data);
+  // Like format_zmij, throw if fixed precision plus the exponent overflows.
+  if (fixed) adjust_precision(precision, dec.lead_exp + 1);
+  buf.append(dec.digits, dec.digits + dec.num_digits);
+  return dec.lead_exp - dec.num_digits + 1;
+}
+
 template <typename Float>
 FMT_CONSTEXPR20 auto format_float(Float value, int precision,
                                   const format_specs& specs, bool binary32,
                                   buffer<char>& buf) -> int {
   // float is passed as double to reduce the number of instantiations.
   static_assert(!std::is_same<Float, float>::value, "");
-  auto converted_value = convert_float(value);
 
   const bool fixed = specs.type() == presentation_type::fixed;
   if (value == 0) {
@@ -4616,40 +3884,15 @@ FMT_CONSTEXPR20 auto format_float(Float value, int precision,
   }
 
   int exp = 0;
-  bool use_dragon = true;
-  unsigned dragon_flags = 0;
-  if (!is_fast_float<Float>() || is_constant_evaluated()) {
-    const auto inv_log2_10 = 0.3010299956639812;  // 1 / log2(10)
-    const auto f = basic_fp<uint128_t>(converted_value);
-    // Compute exp, an approximate power of 10, such that
-    //   10^(exp - 1) <= value < 10^exp or 10^exp <= value < 10^(exp + 1).
-    // This is based on log10(value) == log2(value) / log2(10) and approximation
-    // of log2(value) by e + num_fraction_bits idea from double-conversion.
-    auto e = (f.e + count_digits<1>(f.f) - 1) * inv_log2_10 - 1e-10;
-    exp = static_cast<int>(e);
-    if (e > exp) ++exp;  // Compute ceil.
-    dragon_flags = dragon::fixup;
+  if (precision < 0) {
+    exp = binary32 ? format_shortest(static_cast<float>(value), buf)
+                   : format_shortest(value, buf);
   } else {
-    use_dragon =
-        !format_zmij(static_cast<double>(value), precision, fixed, buf, exp);
-  }
-  if (use_dragon) {
-    auto f = basic_fp<uint128_t>();
-    bool is_predecessor_closer = binary32 ? f.assign(static_cast<float>(value))
-                                          : f.assign(converted_value);
-    if (is_predecessor_closer) dragon_flags |= dragon::predecessor_closer;
-    if (fixed) dragon_flags |= dragon::fixed;
-    // Keep the fast double path's significant-digit limit.
-    int max_precision = 767;
-    if ((dragon_flags & dragon::fixup) != 0) {
-      // Before fixup, fixed precision counts fractional places rather than
-      // significant digits. f * 2^e has at most max(-e, 0) fractional places,
-      // and its significant digits are bounded by |e| + the bit length of f.
-      max_precision = fixed ? (f.e < 0 ? -f.e : 0)
-                            : count_digits<1>(f.f) + (f.e < 0 ? -f.e : f.e);
-    }
-    precision = min_of(precision, max_precision);
-    format_dragon(f, dragon_flags, precision, buf, exp);
+    // format_zmij converts a fixed precision to significant digits.
+    int num_digits = precision;
+    if (!is_fast_float<Float>() || is_constant_evaluated() ||
+        !format_zmij(static_cast<double>(value), num_digits, fixed, buf, exp))
+      exp = format_exact(value, precision, fixed, buf);
   }
   if (!fixed && !specs.alt()) {
     // Remove trailing zeros.
@@ -4825,7 +4068,7 @@ template <typename Char, typename OutputIt>
 FMT_CONSTEXPR auto write(OutputIt out, Char value) -> OutputIt {
   auto it = reserve(out, 1);
   *it++ = value;
-  return base_iterator(out, it);
+  return it;
 }
 
 template <typename Char, typename OutputIt>
@@ -4938,6 +4181,14 @@ FMT_CONSTEXPR void handle_dynamic_spec(
   value = static_cast<int>(result);
 }
 
+template <typename Context>
+FMT_CONSTEXPR void handle_dynamic_specs(
+    dynamic_format_specs<typename Context::char_type>& specs, Context& ctx) {
+  handle_dynamic_spec(specs.dynamic_width(), specs.width, specs.width_ref, ctx);
+  handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
+                      specs.precision_ref, ctx);
+}
+
 #if FMT_USE_NONTYPE_TEMPLATE_ARGS
 template <typename T, typename Char, size_t N,
           fmt::detail::fixed_string<Char, N> Str>
@@ -5006,12 +4257,7 @@ template <typename Char = char> struct format_handler {
 
     auto specs = dynamic_format_specs<Char>();
     begin = parse_format_specs(begin, end, specs, parse_ctx, arg.type());
-    if (specs.dynamic()) {
-      handle_dynamic_spec(specs.dynamic_width(), specs.width, specs.width_ref,
-                          ctx);
-      handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                          specs.precision_ref, ctx);
-    }
+    if (specs.dynamic()) handle_dynamic_specs(specs, ctx);
 
     arg.visit(arg_formatter<Char>{ctx.out(), specs, ctx.locale()});
     return begin;
@@ -5034,11 +4280,8 @@ FMT_CONSTEXPR auto native_formatter<T, Char, TYPE>::format(
     const T& val, FormatContext& ctx) const -> decltype(ctx.out()) {
   if (!specs_.dynamic())
     return write<Char>(ctx.out(), val, specs_, ctx.locale());
-  auto specs = format_specs(specs_);
-  handle_dynamic_spec(specs.dynamic_width(), specs.width, specs_.width_ref,
-                      ctx);
-  handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                      specs_.precision_ref, ctx);
+  auto specs = specs_;
+  handle_dynamic_specs(specs, ctx);
   return write<Char>(ctx.out(), val, specs, ctx.locale());
 }
 
@@ -5051,23 +4294,17 @@ template <typename Char> class nested_format_specs {
  public:
   constexpr nested_format_specs() : specs_(), width_ref_() {}
 
+  // A separator introduces the nested spec and is never a fill character.
   FMT_CONSTEXPR auto parse(const Char* begin, const Char* end,
-                           parse_context<Char>& ctx) -> const Char* {
-    if (begin == end || *begin == '}') return begin;
+                           parse_context<Char>& ctx, Char separator = '}')
+      -> const Char* {
+    if (begin == end || *begin == '}' || *begin == separator) return begin;
     begin = parse_align(begin, end, specs_);
     if (begin == end) return begin;
     Char c = *begin;
     if ((c >= '0' && c <= '9') || c == '{')
       begin = parse_width(begin, end, specs_, width_ref_, ctx);
     return begin;
-  }
-
-  FMT_CONSTEXPR auto parse(const Char* begin, const Char* end,
-                           parse_context<Char>& ctx, Char separator)
-      -> const Char* {
-    // A separator introduces the nested spec and is never a fill character.
-    if (begin != end && *begin == separator) return begin;
-    return parse(begin, end, ctx);
   }
 
   template <typename FormatContext, typename F, typename... T>
@@ -5285,10 +4522,7 @@ template <> struct formatter<bytes> {
   template <typename FormatContext>
   auto format(bytes b, FormatContext& ctx) const -> decltype(ctx.out()) {
     auto specs = specs_;
-    detail::handle_dynamic_spec(specs.dynamic_width(), specs.width,
-                                specs.width_ref, ctx);
-    detail::handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                                specs.precision_ref, ctx);
+    detail::handle_dynamic_specs(specs, ctx);
     return detail::write_bytes<char>(ctx.out(), b.data, specs);
   }
 };
@@ -5325,10 +4559,7 @@ template <typename T> struct formatter<group_digits_view<T>> : formatter<T> {
   auto format(group_digits_view<T> view, FormatContext& ctx) const
       -> decltype(ctx.out()) {
     auto specs = specs_;
-    detail::handle_dynamic_spec(specs.dynamic_width(), specs.width,
-                                specs.width_ref, ctx);
-    detail::handle_dynamic_spec(specs.dynamic_precision(), specs.precision,
-                                specs.precision_ref, ctx);
+    detail::handle_dynamic_specs(specs, ctx);
     auto arg = detail::make_write_int_arg(view.value, specs.sign());
     return detail::write_int(
         ctx.out(), static_cast<detail::uint64_or_128_t<T>>(arg.abs_value),

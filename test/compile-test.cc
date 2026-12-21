@@ -53,6 +53,22 @@ TEST(compile_test, closing_brace) {
   EXPECT_EQ("}x", fmt::format(FMT_COMPILE("}}x")));
 }
 
+TEST(compile_test, manual_to_auto_indexing) {
+  auto static_spec = fmt::detail::parse_specs<int>(
+      fmt::string_view("4}"), 0, fmt::detail::manual_indexing_id);
+  EXPECT_EQ(static_spec.next_arg_id, fmt::detail::manual_indexing_id);
+
+  auto manual_spec = fmt::detail::parse_specs<int>(
+      fmt::string_view("{1}}"), 0, fmt::detail::manual_indexing_id);
+  EXPECT_EQ(manual_spec.next_arg_id, fmt::detail::manual_indexing_id);
+
+  EXPECT_THROW(fmt::detail::parse_specs<int>(fmt::string_view("{}}"), 0,
+                                             fmt::detail::manual_indexing_id),
+               fmt::format_error);
+  EXPECT_THROW(fmt::detail::parse_specs<int>(fmt::string_view("{1}}"), 0, 1),
+               fmt::format_error);
+}
+
 struct test_formattable {};
 
 FMT_BEGIN_NAMESPACE
@@ -276,6 +292,13 @@ TEST(compile_test, format_range) {
   EXPECT_EQ("{1: 2, 3: 4}", std::string(buffer, end));
 }
 
+TEST(compile_test, format_styled) {
+  char buffer[100];
+  auto end = fmt::format_to(buffer, FMT_COMPILE("{}"),
+                            fmt::styled(42, fmt::fg(fmt::color::red)));
+  EXPECT_EQ("\x1b[38;2;255;000;000m42\x1b[0m", std::string(buffer, end));
+}
+
 #  if FMT_USE_CONSTEVAL
 TEST(compile_test, constexpr_formatted_size) {
   FMT_CONSTEXPR20 size_t size = fmt::formatted_size(FMT_COMPILE("{}"), 42);
@@ -314,6 +337,10 @@ TEST(compile_test, static_format) {
   constexpr auto result = FMT_STATIC_FORMAT("{}", 42);
   EXPECT_STREQ(result.c_str(), "42");
   EXPECT_EQ(result.str(), "42");
+
+  constexpr auto styled =
+      FMT_STATIC_FORMAT("{}", fmt::styled(42, fmt::fg(fmt::color::red)));
+  EXPECT_EQ(styled.str(), "\x1b[38;2;255;000;000m42\x1b[0m");
 }
 
 TEST(compile_test, static_format_high_precision) {
@@ -533,9 +560,23 @@ TEST(compile_time_formatting_test, floating_point) {
   EXPECT_EQ("3.926500e+02", test_format<13>(FMT_COMPILE("{0:e}"), 392.65));
   EXPECT_EQ("3.926500E+02", test_format<13>(FMT_COMPILE("{0:E}"), 392.65));
   EXPECT_EQ("+0000392.6", test_format<11>(FMT_COMPILE("{0:+010.4g}"), 392.65));
+  EXPECT_EQ("-0x1.88a6666666666p+8",
+            test_format<22>(FMT_COMPILE("{:a}"), -392.65));
+  EXPECT_EQ("0X2.0P+0", test_format<9>(FMT_COMPILE("{:.1A}"), 0x1.f8p+0));
+  EXPECT_EQ("0x0.0000000000001p-1022",
+            test_format<24>(FMT_COMPILE("{:a}"), 5e-324));
   EXPECT_EQ("9223372036854775808.000000",
             test_format<27>(FMT_COMPILE("{:f}"), 9223372036854775807.0));
   EXPECT_EQ("1e+23", test_format<6>(FMT_COMPILE("{}"), 1e23));
+  EXPECT_EQ("1.7976931348623157e+308",
+            test_format<24>(FMT_COMPILE("{}"), 1.7976931348623157e308));
+  EXPECT_EQ("2.2250738585072014e-308",
+            test_format<24>(FMT_COMPILE("{}"), 2.2250738585072014e-308));
+  EXPECT_EQ("5e-324", test_format<7>(FMT_COMPILE("{}"), 5e-324));
+  // A float is shortest as a float, not as the double it's converted to.
+  EXPECT_EQ("0.1", test_format<4>(FMT_COMPILE("{}"), 0.1f));
+  EXPECT_EQ("3.4028235e+38", test_format<14>(FMT_COMPILE("{}"), 3.4028235e38f));
+  EXPECT_EQ("1e-45", test_format<6>(FMT_COMPILE("{}"), 1e-45f));
   EXPECT_EQ("9.99999999999999916114e+22",
             test_format<27>(FMT_COMPILE("{:.20e}"), 1e23));
 

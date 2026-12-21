@@ -102,12 +102,6 @@ TEST(uint128_test, plus_assign) {
   EXPECT_EQ(n, uint128(1) << 64);
 }
 
-TEST(uint128_test, multiply) {
-  auto n = uint128(2251799813685247);
-  n = n * 3611864890;
-  EXPECT_EQ(static_cast<uint64_t>(n >> 64), 440901);
-}
-
 template <typename Float> void check_isfinite() {
   using fmt::detail::isfinite;
   EXPECT_TRUE(isfinite(Float(0.0)));
@@ -1740,12 +1734,14 @@ TEST(format_test, format_double) {
   double xd = 0x1.ffffffffffp+2;
   EXPECT_EQ(fmt::format("{:.10a}", xd), "0x1.ffffffffffp+2");
   EXPECT_EQ(fmt::format("{:.9a}", xd), "0x2.000000000p+2");
+  EXPECT_EQ(fmt::format("{:.1a}", 0x0.18p-1022), "0x0.2p-1022");
 
   if (std::numeric_limits<long double>::digits == 64) {
+    // Unlike glibc, x87 long double has a leading 1 like other types.
     auto ld = 0xf.ffffffffffp-3l;
-    EXPECT_EQ(fmt::format("{:a}", ld), "0xf.ffffffffffp-3");
-    EXPECT_EQ(fmt::format("{:.10a}", ld), "0xf.ffffffffffp-3");
-    EXPECT_EQ(fmt::format("{:.9a}", ld), "0x1.000000000p+1");
+    EXPECT_EQ(fmt::format("{:a}", ld), "0x1.ffffffffffep+0");
+    EXPECT_EQ(fmt::format("{:.11a}", ld), "0x1.ffffffffffep+0");
+    EXPECT_EQ(fmt::format("{:.10a}", ld), "0x2.0000000000p+0");
   }
 #endif
 
@@ -1770,13 +1766,13 @@ TEST(format_test, format_double) {
 
   if (std::numeric_limits<long double>::digits == 64) {
     auto ld = (std::numeric_limits<long double>::min)();
-    EXPECT_EQ(fmt::format("{:a}", ld), "0x8p-16385");
+    EXPECT_EQ(fmt::format("{:a}", ld), "0x1p-16382");
 
     ld = (std::numeric_limits<long double>::max)();
-    EXPECT_EQ(fmt::format("{:a}", ld), "0xf.fffffffffffffffp+16380");
+    EXPECT_EQ(fmt::format("{:a}", ld), "0x1.fffffffffffffffep+16383");
 
     ld = std::numeric_limits<long double>::denorm_min();
-    EXPECT_EQ(fmt::format("{:a}", ld), "0x0.000000000000001p-16382");
+    EXPECT_EQ(fmt::format("{:a}", ld), "0x0.0000000000000002p-16382");
   }
 
   EXPECT_EQ(fmt::format("{:.10a}", 4.2), "0x1.0ccccccccdp+2");
@@ -1785,10 +1781,11 @@ TEST(format_test, format_double) {
   EXPECT_EQ(fmt::format("{:.1a}", 1.09375), "0x1.2p+0");
   EXPECT_EQ(fmt::format("{:.1a}", 1.0322265625), "0x1.1p+0");
   if (std::numeric_limits<long double>::digits == 64)
-    EXPECT_EQ(fmt::format("{:.0a}", 1.0625l), "0x8p-3");
+    EXPECT_EQ(fmt::format("{:.0a}", 1.0625l), "0x1p+0");
 
   EXPECT_EQ(fmt::format("{:a}", -42.0), "-0x1.5p+5");
   EXPECT_EQ(fmt::format("{:A}", -42.0), "-0X1.5P+5");
+  EXPECT_EQ(fmt::format("{:#.0A}", -1.5), "-0X2.P+0");
 
   EXPECT_EQ(fmt::format("{:f}", 9223372036854775807.0),
             "9223372036854775808.000000");
@@ -1896,7 +1893,7 @@ TEST(format_test, format_long_double) {
     safe_sprintf(buffer, "%a", static_cast<double>(ld));
     EXPECT_EQ(buffer, fmt::format("{:a}", ld));
   } else if (std::numeric_limits<long double>::digits == 64) {
-    EXPECT_EQ(fmt::format("{:a}", ld), "0xd.3d70a3d70a3d70ap-2");
+    EXPECT_EQ(fmt::format("{:a}", ld), "0x1.a7ae147ae147ae14p+1");
   }
 }
 
