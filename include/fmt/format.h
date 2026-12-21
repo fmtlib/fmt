@@ -2763,7 +2763,7 @@ auto write_ptr(OutputIt out, UIntPtr value, const format_specs* specs)
 FMT_API auto is_printable(uint32_t cp) -> bool;
 
 inline auto needs_escape(uint32_t cp) -> bool {
-  if (cp < 0x20 || cp == 0x7f || cp == '"' || cp == '\\') return true;
+  if (cp < 0x80) return cp < 0x20 || cp == 0x7f || cp == '"' || cp == '\\';
   if FMT_CONSTEXPR20 (FMT_OPTIMIZE_SIZE > 1) return false;
   return !is_printable(cp);
 }
