@@ -2381,26 +2381,11 @@ FMT_API auto write_codecvt(buffer<wchar_t>& out, string_view in, locale_ref loc)
 FMT_API auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     -> bool;
 
+// Returns the locale's name for `value`, converted to UTF-8 for char as
+// write_encoded does.
 template <typename Char>
 FMT_API auto bool_name_impl(bool value, locale_ref loc)
     -> std::basic_string<Char>;
-// Only char and wchar_t Boolean names are localized.
-template <typename Char>
-inline auto bool_name(bool value, locale_ref) -> std::basic_string<Char> {
-  auto name = string_view(value ? "true" : "false");
-  return {name.begin(), name.end()};
-}
-template <>
-inline auto bool_name<char>(bool value, locale_ref loc) -> std::string {
-  FMT_INDETERMINATE auto buf = memory_buffer();
-  if (!write_encoded(buf, bool_name_impl<char>(value, loc), loc))
-    FMT_THROW(format_error("failed to format bool"));
-  return {buf.data(), buf.size()};
-}
-template <>
-inline auto bool_name<wchar_t>(bool value, locale_ref loc) -> std::wstring {
-  return bool_name_impl<wchar_t>(value, loc);
-}
 #endif
 
 #ifndef FMT_HEADER_ONLY
@@ -4028,6 +4013,25 @@ FMT_CONSTEXPR auto write(OutputIt out, T value) -> OutputIt {
   return write<Char>(out, static_cast<underlying_t<T>>(value));
 }
 
+#if FMT_USE_LOCALE
+// Only char and wchar_t Boolean names are localized.
+template <typename Char, typename OutputIt,
+          FMT_ENABLE_IF(std::is_same<Char, char>::value ||
+                        std::is_same<Char, wchar_t>::value)>
+auto write_bool_name(OutputIt out, bool value, const format_specs& specs,
+                     locale_ref loc) -> OutputIt {
+  auto name = bool_name_impl<Char>(value, loc);
+  return write<Char>(out, basic_string_view<Char>(name), specs);
+}
+template <typename Char, typename OutputIt,
+          FMT_ENABLE_IF(!std::is_same<Char, char>::value &&
+                        !std::is_same<Char, wchar_t>::value)>
+auto write_bool_name(OutputIt out, bool value, const format_specs& specs,
+                     locale_ref) -> OutputIt {
+  return write_bytes<Char>(out, value ? "true" : "false", specs);
+}
+#endif
+
 template <typename Char, typename OutputIt, typename T,
           FMT_ENABLE_IF(std::is_same<T, bool>::value)>
 FMT_CONSTEXPR auto write(OutputIt out, T value, const format_specs& specs = {},
@@ -4037,8 +4041,7 @@ FMT_CONSTEXPR auto write(OutputIt out, T value, const format_specs& specs = {},
     return write<Char>(out, value ? 1 : 0, specs, {});
 #if FMT_USE_LOCALE
   if (specs.localized() && !is_constant_evaluated())
-    return write<Char>(
-        out, basic_string_view<Char>(bool_name<Char>(value, loc)), specs);
+    return write_bool_name<Char>(out, value, specs, loc);
 #endif
   ignore_unused(loc);
   return write_bytes<Char>(out, value ? "true" : "false", specs);

@@ -364,6 +364,9 @@ TEST(locale_test, format_bool_other_char_types) {
   auto loc = std::locale(std::locale::classic(), new numpunct<char>());
   EXPECT_EQ(fmt::format(loc, u"{:L} {:6L}|", true, false), u"true false |");
   EXPECT_EQ(fmt::format(loc, U"{:L} {:6L}|", true, false), U"true false |");
+#ifdef __cpp_char8_t
+  EXPECT_EQ(fmt::format(loc, u8"{:L} {:6L}|", true, false), u8"true false |");
+#endif
 }
 
 TEST(locale_test, localized_double) {

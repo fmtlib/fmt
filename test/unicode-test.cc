@@ -117,6 +117,114 @@ TEST(unicode_test, localized_bool_and_zone) {
 #ifdef __cpp_char8_t
   EXPECT_EQ(zone_name<char8_t>("\xe9", loc), u8"é");
 #endif
+
+  auto tm = std::tm();
+  char zone[] = "\xe9";
+  if (fmt::detail::set_tm_zone(tm, zone)) {
+    EXPECT_EQ(fmt::format(loc, "{:L%Z}", tm), "é");
+  }
+}
+
+// An empty name and a name longer than the conversion buffers, in Latin-1.
+struct sized_bool_names : std::numpunct<char> {
+ protected:
+  std::string do_truename() const override;
+  std::string do_falsename() const override;
+};
+
+std::string sized_bool_names::do_truename() const { return ""; }
+std::string sized_bool_names::do_falsename() const {
+  return std::string(70, '\xe9');
+}
+
+TEST(unicode_test, bool_name_size) {
+  auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
+  loc = std::locale(loc, new sized_bool_names());
+  EXPECT_EQ(fmt::format(loc, "{:2L}|", true), "  |");
+  auto name = std::string();
+  for (int i = 0; i < 70; ++i) name += "é";
+  EXPECT_EQ(fmt::format(loc, "{:L}|{:>72L}", false, false),
+            name + "|  " + name);
+}
+
+// "sí" and "no" in UTF-8.
+struct utf8_bool_names : std::numpunct<char> {
+ protected:
+  std::string do_truename() const override;
+  std::string do_falsename() const override { return "no"; }
+};
+
+std::string utf8_bool_names::do_truename() const { return "sí"; }
+
+TEST(unicode_test, classic_codecvt) {
+  // The locale converts with the classic facet, so its strings stay UTF-8.
+  auto loc = std::locale(std::locale::classic(), new utf8_bool_names());
+  EXPECT_EQ(fmt::format(loc, "{:L} {:L}", true, false), "sí no");
+  EXPECT_EQ(zone_name<char>("A😀é", loc), "A😀é");
+  EXPECT_EQ(zone_name<char16_t>("A😀é", loc), u"A😀é");
+  EXPECT_EQ(zone_name<char32_t>("A😀é", loc), U"A😀é");
+}
+
+struct rejecting_codecvt : std::codecvt<wchar_t, char, std::mbstate_t> {
+ protected:
+  result do_in(std::mbstate_t&, const char* from, const char* from_end,
+               const char*& from_next, wchar_t* to, wchar_t* to_end,
+               wchar_t*& to_next) const override;
+};
+
+auto rejecting_codecvt::do_in(std::mbstate_t&, const char* from, const char*,
+                              const char*& from_next, wchar_t* to, wchar_t*,
+                              wchar_t*& to_next) const -> result {
+  from_next = from;
+  to_next = to;
+  return error;
+}
+
+TEST(unicode_test, conversion_error) {
+  auto loc = std::locale(std::locale::classic(), new rejecting_codecvt());
+  loc = std::locale(loc, new latin1_bool_names());
+  EXPECT_THROW_MSG((void)fmt::format(loc, "{:L}", true), fmt::format_error,
+                   "failed to format bool");
+  EXPECT_THROW_MSG((void)zone_name<char>("UTC", loc), fmt::format_error,
+                   "failed to format time");
+  EXPECT_THROW_MSG((void)zone_name<wchar_t>("UTC", loc), fmt::format_error,
+                   "failed to format time");
+  EXPECT_THROW_MSG((void)zone_name<char16_t>("UTC", loc), fmt::format_error,
+                   "failed to format time");
+}
+
+class global_locale_guard {
+ private:
+  std::locale old_;
+
+ public:
+  explicit global_locale_guard(const std::locale& loc)
+      : old_(std::locale::global(loc)) {}
+  ~global_locale_guard() { std::locale::global(old_); }
+};
+
+// Replaces the global locale while the name is looked up.
+struct switching_bool_names : std::numpunct<char> {
+ protected:
+  std::string do_truename() const override;
+};
+
+std::string switching_bool_names::do_truename() const {
+  std::locale::global(std::locale::classic());
+  return "s\xed";
+}
+
+TEST(unicode_test, global_locale_bool) {
+  auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
+  {
+    global_locale_guard guard(std::locale(loc, new latin1_bool_names()));
+    EXPECT_EQ(fmt::format("{:L} {} {:L}", true, true, false), "sí true no");
+  }
+  {
+    // The name is converted with the locale it was looked up in.
+    global_locale_guard guard(std::locale(loc, new switching_bool_names()));
+    EXPECT_EQ(fmt::format("{:L}", true), "sí");
+  }
 }
 
 TEST(unicode_test, zone_utf16_utf32) {

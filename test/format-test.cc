@@ -1511,6 +1511,7 @@ TEST(format_test, format_bool) {
   EXPECT_EQ(fmt::format("{:s}", true), "true");
   EXPECT_EQ(fmt::format("{:s}", false), "false");
   EXPECT_EQ(fmt::format("{:6s}", false), "false ");
+  EXPECT_EQ(fmt::format("{:L} {:Ls}", true, false), "true false");
   EXPECT_THROW_MSG((void)fmt::format(runtime("{:c}"), false), format_error,
                    "invalid format specifier");
 }

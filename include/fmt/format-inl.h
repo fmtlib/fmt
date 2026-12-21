@@ -1375,16 +1375,20 @@ FMT_FUNC auto write_codecvt(buffer<wchar_t>& out, string_view in,
   return true;
 }
 
-FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
-    -> bool {
-  auto locale = loc.get<detail::locale>();
-  if (!use_utf8 || locale == std::locale::classic()) {
-    buf.append(in.begin(), in.end());
-    return true;
-  }
+// Returns true if strings from `loc` must be converted to UTF-8: the literal
+// encoding is UTF-8 and the locale has its own codecvt facet. A locale that
+// only replaces other facets of the classic one keeps UTF-8 strings as is.
+inline auto needs_transcoding(const locale& loc) -> bool {
+  using cvt = std::codecvt<wchar_t, char, std::mbstate_t>;
+  const auto& classic = locale::classic();
+  return use_utf8 && loc != classic &&
+         &use_facet<cvt>(loc) != &use_facet<cvt>(classic);
+}
+
+inline auto transcode_to_utf8(buffer<char>& buf, string_view in,
+                              const locale& loc) -> bool {
   FMT_INDETERMINATE auto units = basic_memory_buffer<wchar_t, 32>();
   if (!write_codecvt(units, in, loc)) return false;
-  // In UTF-8 is used one to four one-byte code units.
   FMT_INDETERMINATE auto u =
       to_utf8<wchar_t, basic_memory_buffer<char, 32 * 4>>();
   if (!u.convert({units.data(), units.size()})) return false;
@@ -1392,12 +1396,35 @@ FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
   return true;
 }
 
+FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
+    -> bool {
+  auto locale = loc.get<detail::locale>();
+  if (needs_transcoding(locale)) return transcode_to_utf8(buf, in, locale);
+  buf.append(in.begin(), in.end());
+  return true;
+}
+
+inline auto encode_bool_name(std::string name, const locale& loc)
+    -> std::string {
+  if (!needs_transcoding(loc)) return name;
+  FMT_INDETERMINATE auto buf = memory_buffer();
+  if (!transcode_to_utf8(buf, name, loc))
+    FMT_THROW(format_error("failed to format bool"));
+  return {buf.data(), buf.size()};
+}
+inline auto encode_bool_name(std::wstring name, const locale&)
+    -> std::wstring {
+  return name;
+}
+
 template <typename Char>
 FMT_FUNC auto bool_name_impl(bool value, locale_ref loc)
     -> std::basic_string<Char> {
+  // The same locale is used to look up and to convert the name.
   auto locale = loc.get<detail::locale>();
   auto& facet = use_facet<numpunct<Char>>(locale);
-  return value ? facet.truename() : facet.falsename();
+  return encode_bool_name(value ? facet.truename() : facet.falsename(),
+                          locale);
 }
 
 FMT_FUNC auto write_loc(appender out, loc_value value,

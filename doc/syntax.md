@@ -213,7 +213,9 @@ The `L` flag selects locale-sensitive formatting for numeric types. The
 formatter inspects the C++ locale supplied to the formatting function (or
 the global locale, if none was passed) and inserts the locale's digit
 grouping characters and — for floating-point values — its decimal point.
-The flag has no effect on non-numeric types.
+For `bool` with `char` and `wchar_t` output it writes the locale's
+`truename()` and `falsename()`. The flag has no effect on other non-numeric
+types.
 
 ```c++
 auto loc = std::locale("en_US.UTF-8");

@@ -335,30 +335,24 @@ auto write_tm_str(OutputIt out, string_view sv, const std::locale& loc)
     -> OutputIt {
 #if FMT_USE_LOCALE
   auto&& buf = get_buffer<Char>(out);
-  // With the classic locale the string is UTF-8, as in the char overload.
-  // Otherwise it is converted via wchar_t because the char16_t and char32_t
-  // codecvt facets are deprecated and convert from UTF-8 rather than the
-  // locale's encoding.
-  auto utf8 = sv;
-  FMT_INDETERMINATE auto u =
-      to_utf8<wchar_t, basic_memory_buffer<char, 32 * 4>>();
-  if (std::is_same<Char, wchar_t>::value || loc != get_classic_locale()) {
+  if (std::is_same<Char, wchar_t>::value) {
     FMT_INDETERMINATE auto unit = basic_memory_buffer<wchar_t, 32>();
     if (!write_codecvt(unit, sv, loc))
       FMT_THROW(format_error("failed to format time"));
-    if (sizeof(Char) == sizeof(wchar_t)) {
-      for (wchar_t c : unit) buf.push_back(static_cast<Char>(c));
-      return get_iterator(buf, out);
-    }
-    if (!u.convert({unit.data(), unit.size()}))
-      FMT_THROW(format_error("failed to format time"));
-    utf8 = string_view(u.c_str(), u.size());
+    for (wchar_t c : unit) buf.push_back(static_cast<Char>(c));
+    return get_iterator(buf, out);
   }
+  // Other code units are written from UTF-8 as in the char overload because
+  // the char16_t and char32_t codecvt facets are deprecated and convert from
+  // UTF-8 rather than the locale's encoding.
+  FMT_INDETERMINATE auto utf8 = memory_buffer();
+  if (!write_encoded(utf8, sv, loc))
+    FMT_THROW(format_error("failed to format time"));
   if (sizeof(Char) == 1) {  // char8_t
     for (char c : utf8) buf.push_back(static_cast<Char>(c));
     return get_iterator(buf, out);
   }
-  for_each_codepoint(utf8, [&](uint32_t cp, string_view) {
+  for_each_codepoint({utf8.data(), utf8.size()}, [&](uint32_t cp, string_view) {
     if (cp == invalid_code_point)
       FMT_THROW(format_error("failed to format time"));
     if (sizeof(Char) == 2 && cp > 0xffff) {
