@@ -18,6 +18,7 @@
 #include "fmt/color.h"
 #include "fmt/ranges.h"
 #include "fmt/std.h"
+#include "fmt/xchar.h"
 #include "gmock/gmock.h"
 #include "gtest-extra.h"
 
@@ -256,6 +257,16 @@ TEST(compile_test, format_to_n) {
   res = fmt::format_to_n(buffer, buffer_size, FMT_COMPILE("{:x}"), 42);
   *res.out = '\0';
   EXPECT_STREQ("2a", buffer);
+}
+
+TEST(compile_test, wide_buffer_operations) {
+  EXPECT_EQ(5u, fmt::formatted_size(FMT_COMPILE(L"[{}]"), L"abc"));
+  wchar_t buffer[6] = {};
+  auto result = fmt::format_to_n(buffer, 3, FMT_COMPILE(L"[{}]"), L"abcd");
+  EXPECT_EQ(buffer + 3, result.out);
+  EXPECT_EQ(6u, result.size);
+  EXPECT_EQ(L"[ab", std::wstring(buffer, result.out));
+  EXPECT_EQ(L'\0', buffer[3]);
 }
 
 TEST(compile_test, output_iterators) {
