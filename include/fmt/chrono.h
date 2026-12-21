@@ -333,10 +333,36 @@ template <typename Char, typename OutputIt,
           FMT_ENABLE_IF(!std::is_same<Char, char>::value)>
 auto write_tm_str(OutputIt out, string_view sv, const std::locale& loc)
     -> OutputIt {
-  FMT_INDETERMINATE auto unit = basic_memory_buffer<Char, 32>();
+#if FMT_USE_LOCALE
+  // Convert via wchar_t because the char16_t and char32_t codecvt facets are
+  // deprecated and convert from UTF-8 rather than the locale's encoding.
+  FMT_INDETERMINATE auto unit = basic_memory_buffer<wchar_t, 32>();
   if (!write_codecvt(unit, sv, loc))
     FMT_THROW(format_error("failed to format time"));
-  return copy<Char>(unit.begin(), unit.end(), out);
+  auto&& buf = get_buffer<Char>(out);
+  if (sizeof(Char) == sizeof(wchar_t)) {
+    for (wchar_t c : unit) buf.push_back(static_cast<Char>(c));
+    return get_iterator(buf, out);
+  }
+  // Transcode between UTF-16 and UTF-32.
+  FMT_INDETERMINATE auto u =
+      to_utf8<wchar_t, basic_memory_buffer<char, 32 * 4>>();
+  if (!u.convert({unit.data(), unit.size()}))
+    FMT_THROW(format_error("failed to format time"));
+  for_each_codepoint(string_view(u.c_str(), u.size()),
+                     [&](uint32_t cp, string_view) {
+                       if (sizeof(Char) == 2 && cp > 0xffff) {
+                         buf.push_back(static_cast<Char>(0xd7c0 + (cp >> 10)));
+                         cp = 0xdc00 + (cp & 0x3ff);
+                       }
+                       buf.push_back(static_cast<Char>(cp));
+                       return true;
+                     });
+  return get_iterator(buf, out);
+#else
+  ignore_unused(loc);
+  return copy<Char>(sv.begin(), sv.end(), out);
+#endif
 }
 
 template <typename Char>

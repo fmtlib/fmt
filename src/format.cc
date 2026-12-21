@@ -22,14 +22,6 @@ template FMT_API auto zmij::detail::write(char* buffer, double value) noexcept
 namespace detail {
 
 #if FMT_USE_LOCALE
-template FMT_API auto write_codecvt(buffer<wchar_t>&, string_view, locale_ref)
-    -> bool;
-#  if FMT_USE_UTF_CODECVT
-template FMT_API auto write_codecvt(buffer<char16_t>&, string_view, locale_ref)
-    -> bool;
-template FMT_API auto write_codecvt(buffer<char32_t>&, string_view, locale_ref)
-    -> bool;
-#  endif
 template FMT_API auto bool_name_impl<char>(bool, locale_ref) -> std::string;
 template FMT_API auto bool_name_impl<wchar_t>(bool, locale_ref) -> std::wstring;
 #endif
