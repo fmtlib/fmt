@@ -6,12 +6,14 @@
 // For the license information refer to format.h.
 
 #include <iomanip>
+#include <iterator>
 #include <locale>
 #include <vector>
 
 #include "fmt/chrono.h"
 #include "gmock/gmock.h"
-#include "util.h"  // get_locale
+#include "gtest-extra.h"  // EXPECT_THROW_MSG
+#include "util.h"         // get_locale
 
 using testing::Contains;
 
@@ -58,17 +60,72 @@ std::string cp1251_bool_names::do_truename() const { return "\xf2\xe0\xea"; }
 
 TEST(unicode_test, legacy_locale_bool) {
   auto loc = get_locale("be_BY.CP1251", "Belarusian_Belarus.1251");
-  if (loc == std::locale::classic()) return;
+  if (loc == std::locale::classic()) GTEST_SKIP() << "no CP1251 locale";
   loc = std::locale(loc, new cp1251_bool_names());
+  EXPECT_EQ(fmt::format(loc, "{:L} {:L} {:4L}|", true, false, false),
+            "так не не  |");
+}
 
-  auto s = std::string();
-  try {
-    s = fmt::format(loc, "{:L} {:L} {:4L}|", true, false, false);
-  } catch (const fmt::format_error& e) {
-    // Formatting can fail due to an unsupported encoding but the names must
-    // not be copied as is.
-    fmt::print("Format error: {}\n", e.what());
-    return;
-  }
-  EXPECT_EQ(s, "так не не  |");
+// Converts each byte to the code point with the same value (Latin-1).
+struct latin1_codecvt : std::codecvt<wchar_t, char, std::mbstate_t> {
+ protected:
+  result do_in(std::mbstate_t&, const char* from, const char* from_end,
+               const char*& from_next, wchar_t* to, wchar_t* to_end,
+               wchar_t*& to_next) const override;
+};
+
+auto latin1_codecvt::do_in(std::mbstate_t&, const char* from,
+                           const char* from_end, const char*& from_next,
+                           wchar_t* to, wchar_t* to_end,
+                           wchar_t*& to_next) const -> result {
+  while (from != from_end && to != to_end)
+    *to++ = static_cast<wchar_t>(static_cast<unsigned char>(*from++));
+  from_next = from;
+  to_next = to;
+  return from == from_end ? ok : partial;
+}
+
+// Spanish "sí" and "no" in Latin-1.
+struct latin1_bool_names : std::numpunct<char> {
+ protected:
+  std::string do_truename() const override;
+  std::string do_falsename() const override { return "no"; }
+};
+
+std::string latin1_bool_names::do_truename() const { return "s\xed"; }
+
+// Writes a time zone name as %Z does.
+template <typename Char>
+auto zone_name(const char* name,
+               const std::locale& loc = std::locale::classic())
+    -> std::basic_string<Char> {
+  auto s = std::basic_string<Char>();
+  fmt::detail::write_tm_str<Char>(std::back_inserter(s), name, loc);
+  return s;
+}
+
+TEST(unicode_test, localized_bool_and_zone) {
+  auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
+  loc = std::locale(loc, new latin1_bool_names());
+  EXPECT_EQ(fmt::format(loc, "{:L} {:L} {:3L}|", true, false, true),
+            "sí no sí |");
+
+  EXPECT_EQ(zone_name<char>("\xe9", loc), "é");
+  EXPECT_EQ(zone_name<wchar_t>("\xe9", loc), L"é");
+  EXPECT_EQ(zone_name<char16_t>("\xe9", loc), u"é");
+  EXPECT_EQ(zone_name<char32_t>("\xe9", loc), U"é");
+#ifdef __cpp_char8_t
+  EXPECT_EQ(zone_name<char8_t>("\xe9", loc), u8"é");
+#endif
+}
+
+TEST(unicode_test, zone_utf16_utf32) {
+  // Not localized: the zone name is UTF-8.
+  EXPECT_EQ(zone_name<char16_t>("A😀é"), u"A😀é");
+  EXPECT_EQ(zone_name<char32_t>("A😀é"), U"A😀é");
+#ifdef __cpp_char8_t
+  EXPECT_EQ(zone_name<char8_t>("A😀é"), u8"A😀é");
+#endif
+  EXPECT_THROW_MSG((void)zone_name<char16_t>("\xff"), fmt::format_error,
+                   "failed to format time");
 }

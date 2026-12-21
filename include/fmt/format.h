@@ -4036,7 +4036,7 @@ FMT_CONSTEXPR auto write(OutputIt out, T value, const format_specs& specs = {},
       specs.type() != presentation_type::string)
     return write<Char>(out, value ? 1 : 0, specs, {});
 #if FMT_USE_LOCALE
-  if (specs.localized())
+  if (specs.localized() && !is_constant_evaluated())
     return write<Char>(
         out, basic_string_view<Char>(bool_name<Char>(value, loc)), specs);
 #endif

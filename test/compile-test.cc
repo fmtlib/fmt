@@ -341,6 +341,9 @@ TEST(compile_test, static_format) {
   constexpr auto styled =
       FMT_STATIC_FORMAT("{}", fmt::styled(42, fmt::fg(fmt::color::red)));
   EXPECT_EQ(styled.str(), "\x1b[38;2;255;000;000m42\x1b[0m");
+
+  constexpr auto localized = FMT_STATIC_FORMAT("{:L} {:L}", true, false);
+  EXPECT_EQ(localized.str(), "true false");
 }
 
 TEST(compile_test, static_format_high_precision) {
