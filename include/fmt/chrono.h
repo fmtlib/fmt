@@ -854,8 +854,8 @@ class chrono_format_checker {
   FMT_CONSTEXPR void require(field f) const {
     if ((underlying(fields_) & underlying(f)) == underlying(f)) return;
     if ((underlying(fields_) & underlying(field::duration)) != 0)
-      FMT_THROW(format_error("no date"));
-    FMT_THROW(format_error(f == field::zone ? "no timezone" : "no format"));
+      report_error("no date");
+    report_error(f == field::zone ? "no timezone" : "no format");
   }
 
  public:
@@ -922,7 +922,7 @@ class chrono_format_checker {
   FMT_CONSTEXPR void on_duration_value() const {
     require(field::duration);
     if (has_precision_integral)
-      FMT_THROW(format_error("precision not allowed for this argument type"));
+      report_error("precision not allowed for this argument type");
   }
   FMT_CONSTEXPR void on_duration_unit() { require(field::duration); }
   FMT_CONSTEXPR void on_utc_offset(numeric_system) { require(field::zone); }
