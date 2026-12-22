@@ -1396,7 +1396,7 @@ inline auto needs_transcoding(string_view in, const locale& loc) -> bool {
 #  ifdef _WIN32
   // MSVC gives copies of the classic locale their own facet, which maps each
   // byte to the same code point. Valid UTF-8 is kept as is with such a facet.
-  auto probe = basic_memory_buffer<wchar_t, 2>();
+  FMT_INDETERMINATE auto probe = basic_memory_buffer<wchar_t, 2>();
   return !is_utf8(in) || !write_codecvt(probe, "\x80\xa0", loc) ||
          basic_string_view<wchar_t>(probe.data(), probe.size()) != L"\x80\xa0";
 #  elif defined(__STDC_ISO_10646__)
