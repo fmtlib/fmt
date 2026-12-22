@@ -308,8 +308,7 @@ constexpr auto parse_specs(basic_string_view<Char> str, size_t pos,
   auto f = formatter<T, Char>();
   auto end = f.parse(ctx);
   return {f, pos + fmt::detail::to_unsigned(end - str.data()),
-          next_arg_id == manual_indexing_id ? manual_indexing_id
-                                            : ctx.next_arg_id()};
+          ctx.peek_next_arg_id()};
 }
 
 template <typename Char> struct arg_id_handler {

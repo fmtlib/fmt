@@ -538,6 +538,7 @@ struct is_contiguous<T,
                             decltype(std::declval<T&>().size()),
                             decltype(std::declval<T&>().operator[](size_t()))>>
     : std::true_type {};
+template <typename Char> class compile_parse_context;
 }  // namespace detail
 
 // Parsing-related public API and forward declarations.
@@ -880,6 +881,7 @@ template <typename Char = char> class parse_context {
   enum { use_constexpr_cast = !FMT_GCC_VERSION || FMT_GCC_VERSION >= 1200 };
 
   FMT_CONSTEXPR void do_check_arg_id(int arg_id);
+  friend class detail::compile_parse_context<Char>;
 
  public:
   using char_type = Char;
@@ -1285,6 +1287,7 @@ class compile_parse_context : public parse_context<Char> {
 
   constexpr auto num_args() const -> int { return num_args_; }
   constexpr auto arg_type(int id) const -> type { return types_[id]; }
+  constexpr auto peek_next_arg_id() const -> int { return this->next_arg_id_; }
 
   FMT_CONSTEXPR auto next_arg_id() -> int {
     int id = base::next_arg_id();
