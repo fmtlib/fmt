@@ -1384,28 +1384,20 @@ inline auto is_utf8(string_view s) -> bool {
   return valid;
 }
 
-// Returns true if `in` from `loc` should be converted to UTF-8 through the
-// locale's wchar_t codecvt facet. Never if the literal encoding is not UTF-8
-// or the locale keeps the classic facet. Otherwise:
-// - where wchar_t is Unicode (__STDC_ISO_10646__, e.g. glibc): always;
-// - on Windows: unless `in` is valid UTF-8 and the facet maps bytes to the
-//   same code points, as MSVC's facet for copies of the classic locale does;
-// - elsewhere (e.g. macOS): never, since wchar_t may not be Unicode.
+// Returns true if `in` should be converted to UTF-8 through the locale's
+// wchar_t codecvt facet, which follows LC_CTYPE. LC_TIME and custom facets can
+// give UTF-8 whatever LC_CTYPE is, so valid UTF-8 is only converted if one
+// named locale sets every category: "\xc8\xad" is Tuesday in EUC-KR. Otherwise
+// the name is "*", a list with ';' or, for locale("") in libc++, empty.
 inline auto needs_transcoding(string_view in, const locale& loc) -> bool {
-  using cvt = std::codecvt<wchar_t, char, std::mbstate_t>;
-  const auto& classic = locale::classic();
-  if (!use_utf8 || loc == classic ||
-      &use_facet<cvt>(loc) == &use_facet<cvt>(classic))
-    return false;
-#  ifdef _WIN32
-  FMT_INDETERMINATE auto probe = basic_memory_buffer<wchar_t, 2>();
-  return !is_utf8(in) || !write_codecvt(probe, "\x80\xa0", loc) ||
-         basic_string_view<wchar_t>(probe.data(), probe.size()) != L"\x80\xa0";
-#  elif defined(__STDC_ISO_10646__)
-  ignore_unused(in);
-  return true;
+#  if defined(_WIN32) || defined(__STDC_ISO_10646__)
+  if (!use_utf8 || loc == locale::classic()) return false;
+  if (!is_utf8(in)) return true;
+  auto name = loc.name();
+  return !name.empty() && name.find_first_of("*;") == std::string::npos;
 #  else
-  ignore_unused(in);
+  // wchar_t may not be Unicode, e.g. on macOS.
+  ignore_unused(in, loc);
   return false;
 #  endif
 }
@@ -1426,8 +1418,6 @@ FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
   auto locale = loc.get<detail::locale>();
   if (needs_transcoding(in, locale) && transcode_to_utf8(buf, in, locale))
     return true;
-  // The name can be in UTF-8 even if the facet cannot convert it, e.g. with
-  // LC_TIME=de_DE.UTF-8 and LC_CTYPE=C.
   if (use_utf8 && !is_utf8(in)) return false;
   buf.append(in.begin(), in.end());
   return true;

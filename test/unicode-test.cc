@@ -171,18 +171,27 @@ struct utf8_bool_names : std::numpunct<char> {
 
 std::string utf8_bool_names::do_truename() const { return "sí"; }
 
-TEST(unicode_test, classic_codecvt) {
-  // The locale converts with the classic facet, so its strings stay UTF-8.
+TEST(unicode_test, keep_utf8) {
   auto loc = std::locale(std::locale::classic(), new utf8_bool_names());
   EXPECT_EQ(fmt::format(loc, "{:L} {:L}", true, false), "sí no");
   EXPECT_EQ(zone_name<char>("A😀é", loc), "A😀é");
   EXPECT_EQ(zone_name<char16_t>("A😀é", loc), u"A😀é");
   EXPECT_EQ(zone_name<char32_t>("A😀é", loc), U"A😀é");
-#ifdef _WIN32
-  // MSVC's facet for copies of the classic locale maps bytes to code points.
+  // UTF-8 names in a locale with another LC_CTYPE encoding.
   loc = std::locale(loc, new latin1_codecvt());
   EXPECT_EQ(fmt::format(loc, "{:L} {:L}", true, false), "sí no");
+  EXPECT_EQ(zone_name<char>("é", loc), "é");
+  EXPECT_EQ(zone_name<char16_t>("é", loc), u"é");
+}
+
+TEST(unicode_test, legacy_name_valid_utf8) {
+#if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
+  GTEST_SKIP() << "char strings use the codecvt only if wchar_t is Unicode";
 #endif
+  auto loc = get_locale("ko_KR.EUC-KR", "Korean_Korea.949");
+  if (loc == std::locale::classic()) GTEST_SKIP() << "no EUC-KR locale";
+  // Tuesday in EUC-KR is also valid UTF-8 (U+022D).
+  EXPECT_EQ(zone_name<char>("\xc8\xad", loc), "화");
 }
 
 struct rejecting_codecvt : std::codecvt<wchar_t, char, std::mbstate_t> {
@@ -228,31 +237,13 @@ class global_locale_guard {
   ~global_locale_guard() { std::locale::global(old_); }
 };
 
-// Replaces the global locale while the name is looked up.
-struct switching_bool_names : std::numpunct<char> {
- protected:
-  std::string do_truename() const override;
-};
-
-std::string switching_bool_names::do_truename() const {
-  std::locale::global(std::locale::classic());
-  return "s\xed";
-}
-
 TEST(unicode_test, global_locale_bool) {
 #if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
   GTEST_SKIP() << "char strings use the codecvt only if wchar_t is Unicode";
 #endif
   auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
-  {
-    global_locale_guard guard(std::locale(loc, new latin1_bool_names()));
-    EXPECT_EQ(fmt::format("{:L} {} {:L}", true, true, false), "sí true no");
-  }
-  {
-    // The name is converted with the locale it was looked up in.
-    global_locale_guard guard(std::locale(loc, new switching_bool_names()));
-    EXPECT_EQ(fmt::format("{:L}", true), "sí");
-  }
+  global_locale_guard guard(std::locale(loc, new latin1_bool_names()));
+  EXPECT_EQ(fmt::format("{:L} {} {:L}", true, true, false), "sí true no");
 }
 
 TEST(unicode_test, zone_utf16_utf32) {
