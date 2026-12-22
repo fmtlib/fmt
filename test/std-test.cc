@@ -35,6 +35,11 @@ TEST(std_test, path) {
 
   // libstdc++ collapses repeated separators in the generic format.
   EXPECT_EQ(fmt::format("{:g}", path("a//b")), path("a//b").generic_string());
+
+  auto long_path = path(std::string(64, 'a') + "//b");
+  EXPECT_EQ(fmt::format("{}", long_path), long_path.string());
+  EXPECT_EQ(fmt::format("{:?g}", long_path),
+            fmt::format("{:?}", long_path.generic_string()));
 #  ifdef _WIN32
   EXPECT_EQ(fmt::format("{}", path("C:\\foo")), "C:\\foo");
   EXPECT_EQ(fmt::format("{:g}", path("C:\\foo")), "C:/foo");

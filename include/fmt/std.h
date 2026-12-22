@@ -332,11 +332,16 @@ template <typename Char> struct formatter<std::filesystem::path, Char> {
 
   template <typename FormatContext>
   auto format(const std::filesystem::path& p, FormatContext& ctx) const {
-    auto specs = specs_;
-    auto path_string =
-        !path_type_ ? p.native()
-                    : p.generic_string<std::filesystem::path::value_type>();
+    if (!path_type_) return format_path(p.native(), ctx);
+    return format_path(p.generic_string<std::filesystem::path::value_type>(),
+                       ctx);
+  }
 
+ private:
+  template <typename FormatContext>
+  auto format_path(const std::filesystem::path::string_type& path_string,
+                   FormatContext& ctx) const -> decltype(ctx.out()) {
+    auto specs = specs_;
     detail::handle_dynamic_spec(specs.dynamic_width(), specs.width, width_ref_,
                                 ctx);
     if (!debug_) {
