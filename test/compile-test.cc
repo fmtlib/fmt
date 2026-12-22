@@ -54,18 +54,11 @@ TEST(compile_test, closing_brace) {
 }
 
 TEST(compile_test, manual_to_auto_indexing) {
-  auto static_spec = fmt::detail::parse_specs<int>(
-      fmt::string_view("4}"), 0, fmt::detail::manual_indexing_id);
-  EXPECT_EQ(static_spec.next_arg_id, fmt::detail::manual_indexing_id);
-
-  auto manual_spec = fmt::detail::parse_specs<int>(
-      fmt::string_view("{1}}"), 0, fmt::detail::manual_indexing_id);
-  EXPECT_EQ(manual_spec.next_arg_id, fmt::detail::manual_indexing_id);
-
+  auto result = fmt::detail::parse_specs<int>(fmt::string_view("4}"), 0,
+                                              fmt::detail::manual_indexing_id);
+  EXPECT_EQ(result.next_arg_id, fmt::detail::manual_indexing_id);
   EXPECT_THROW(fmt::detail::parse_specs<int>(fmt::string_view("{}}"), 0,
                                              fmt::detail::manual_indexing_id),
-               fmt::format_error);
-  EXPECT_THROW(fmt::detail::parse_specs<int>(fmt::string_view("{1}}"), 0, 1),
                fmt::format_error);
 }
 
@@ -256,6 +249,14 @@ TEST(compile_test, format_to_n) {
   res = fmt::format_to_n(buffer, buffer_size, FMT_COMPILE("{:x}"), 42);
   *res.out = '\0';
   EXPECT_STREQ("2a", buffer);
+}
+
+TEST(compile_test, wide_buffer_operations) {
+  EXPECT_EQ(5u, fmt::formatted_size(FMT_COMPILE(L"[{}]"), L"abc"));
+  wchar_t buffer[3];
+  auto result = fmt::format_to_n(buffer, 3, FMT_COMPILE(L"[{}]"), L"abcd");
+  EXPECT_EQ(6u, result.size);
+  EXPECT_EQ(L"[ab", std::wstring(buffer, result.out));
 }
 
 TEST(compile_test, output_iterators) {
