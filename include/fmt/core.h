@@ -1223,6 +1223,10 @@ template <typename Char> struct type_mapper {
   static auto map(T) -> conditional_t<
       std::is_same<T, char>::value || std::is_same<T, Char>::value, Char, void>;
 
+#ifdef __STDCPP_FLOAT16_T__
+  // Every binary16 value fits in the existing float argument slot.
+  static auto map(decltype(0.0f16)) -> float;
+#endif
   static auto map(float) -> float;
   static auto map(double) -> double;
   static auto map(long double) -> long double;
@@ -2227,6 +2231,10 @@ template <typename Context> class value {
         "mixing character types is disallowed");
   }
 
+#ifdef __STDCPP_FLOAT16_T__
+  constexpr FMT_INLINE value(decltype(0.0f16) x FMT_BUILTIN)
+      : float_value(static_cast<float>(x)) {}
+#endif
   constexpr FMT_INLINE value(float x FMT_BUILTIN) : float_value(x) {}
   constexpr FMT_INLINE value(double x FMT_BUILTIN) : double_value(x) {}
   FMT_INLINE value(long double x FMT_BUILTIN) : long_double_value(x) {}

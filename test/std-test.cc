@@ -80,6 +80,27 @@ TEST(std_test, thread_id) {
   EXPECT_FALSE(fmt::format("{}", std::this_thread::get_id()).empty());
 }
 
+#ifdef __STDCPP_FLOAT16_T__
+TEST(std_test, float16) {
+  auto x = 1.5f16;
+  EXPECT_EQ(fmt::format("{}", x), "1.5");
+  EXPECT_EQ(fmt::format("{:+.2f}", x), "+1.50");
+  EXPECT_EQ(fmt::format("{}", -0.0f16), "-0");
+  // Store the half first so excess literal precision cannot affect the cast.
+  auto tenth = 0.1f16;
+  EXPECT_EQ(fmt::format("{}", tenth), fmt::format("{}", float(tenth)));
+  EXPECT_EQ(fmt::vformat("{}", fmt::make_format_args(x)), "1.5");
+}
+
+TEST(std_test, complex_float16) {
+  using complex = std::complex<decltype(0.0f16)>;
+  auto z = complex(1.5f16, -2.25f16);
+  EXPECT_EQ(fmt::format("{}", z), "(1.5-2.25i)");
+  EXPECT_EQ(fmt::format("{:>{}.{}f}", z, 14, 2), "  (1.50-2.25i)");
+  EXPECT_EQ(fmt::format("{}", complex(0.0f16, -1.5f16)), "-1.5i");
+}
+#endif
+
 TEST(std_test, complex) {
   using limits = std::numeric_limits<double>;
   EXPECT_EQ(fmt::format("{}", std::complex<double>(1, limits::quiet_NaN())),

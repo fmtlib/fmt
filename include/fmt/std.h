@@ -819,6 +819,20 @@ template <typename T, typename Char> struct formatter<std::complex<T>, Char> {
   }
 };
 
+#ifdef __STDCPP_FLOAT16_T__
+// Complex formatting writes components directly, bypassing argument mapping.
+template <typename Char>
+struct formatter<std::complex<decltype(0.0f16)>, Char>
+    : formatter<std::complex<float>, Char> {
+  template <typename FormatContext>
+  auto format(const std::complex<decltype(0.0f16)>& c, FormatContext& ctx) const
+      -> decltype(ctx.out()) {
+    return formatter<std::complex<float>, Char>::format(
+        {static_cast<float>(c.real()), static_cast<float>(c.imag())}, ctx);
+  }
+};
+#endif
+
 template <typename T, typename Char>
 struct formatter<std::reference_wrapper<T>, Char,
                  // Guard against format_as because reference_wrapper is
