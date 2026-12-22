@@ -1384,7 +1384,7 @@ inline auto is_utf8(string_view s) -> bool {
   return valid;
 }
 
-// Returns true if `in` from `loc` must be converted to UTF-8 through the
+// Returns true if `in` from `loc` should be converted to UTF-8 through the
 // locale's wchar_t codecvt facet. Never if the literal encoding is not UTF-8
 // or the locale keeps the classic facet. Otherwise:
 // - where wchar_t is Unicode (__STDC_ISO_10646__, e.g. glibc): always;
@@ -1424,7 +1424,10 @@ inline auto transcode_to_utf8(buffer<char>& buf, string_view in,
 FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     -> bool {
   auto locale = loc.get<detail::locale>();
-  if (needs_transcoding(in, locale)) return transcode_to_utf8(buf, in, locale);
+  if (needs_transcoding(in, locale) && transcode_to_utf8(buf, in, locale))
+    return true;
+  // The name can be in UTF-8 even if the facet cannot convert it, e.g. with
+  // LC_TIME=de_DE.UTF-8 and LC_CTYPE=C.
   if (use_utf8 && !is_utf8(in)) return false;
   buf.append(in.begin(), in.end());
   return true;

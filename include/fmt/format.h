@@ -2377,8 +2377,8 @@ FMT_API auto write_codecvt(buffer<wchar_t>& out, string_view in, locale_ref loc)
 
 // Writes `in`, which is in the encoding of the locale, to `buf`, converted to
 // UTF-8 (LWG 4090) where needs_transcoding says so (see there for when).
-// Otherwise, if the literal encoding is UTF-8, `in` must be valid UTF-8
-// already. Returns false if it isn't or if the conversion fails.
+// If it isn't converted or the conversion fails, `in` is written unchanged.
+// Returns false if the literal encoding is UTF-8 and `in` is then not valid.
 FMT_API auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     -> bool;
 

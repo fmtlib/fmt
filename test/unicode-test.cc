@@ -28,7 +28,7 @@ TEST(unicode_test, legacy_locale) {
     s = fmt::format(loc, "Дзень тыдня: {:L}", fmt::weekday(1));
   } catch (const fmt::format_error& e) {
 #if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
-    // wchar_t from the library is not Unicode here, so only UTF-8 is accepted.
+    // wchar_t may not be Unicode here, so only UTF-8 is accepted.
     GTEST_SKIP() << e.what();
 #else
     FAIL() << e.what();
@@ -66,7 +66,7 @@ TEST(unicode_test, legacy_locale_bool) {
   if (loc == std::locale::classic()) GTEST_SKIP() << "no CP1251 locale";
   loc = std::locale(loc, new cp1251_bool_names());
 #if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
-  // wchar_t from the library is not Unicode here, so only UTF-8 is accepted.
+  // wchar_t may not be Unicode here, so only UTF-8 is accepted.
   EXPECT_THROW_MSG((void)fmt::format(loc, "{:L}", true), fmt::format_error,
                    "failed to format bool");
 #else
@@ -178,6 +178,11 @@ TEST(unicode_test, classic_codecvt) {
   EXPECT_EQ(zone_name<char>("A😀é", loc), "A😀é");
   EXPECT_EQ(zone_name<char16_t>("A😀é", loc), u"A😀é");
   EXPECT_EQ(zone_name<char32_t>("A😀é", loc), U"A😀é");
+#ifdef _WIN32
+  // MSVC's facet for copies of the classic locale maps bytes to code points.
+  loc = std::locale(loc, new latin1_codecvt());
+  EXPECT_EQ(fmt::format(loc, "{:L} {:L}", true, false), "sí no");
+#endif
 }
 
 struct rejecting_codecvt : std::codecvt<wchar_t, char, std::mbstate_t> {
@@ -202,13 +207,15 @@ TEST(unicode_test, conversion_error) {
                    "failed to format bool");
   EXPECT_THROW_MSG((void)zone_name<wchar_t>("UTC", loc), fmt::format_error,
                    "failed to format time");
-  // char strings use the codecvt only if wchar_t is Unicode.
-#if defined(_WIN32) || defined(__STDC_ISO_10646__)
-  EXPECT_THROW_MSG((void)zone_name<char>("UTC", loc), fmt::format_error,
+  EXPECT_THROW_MSG((void)zone_name<char>("\xe9", loc), fmt::format_error,
                    "failed to format time");
-  EXPECT_THROW_MSG((void)zone_name<char16_t>("UTC", loc), fmt::format_error,
+  EXPECT_THROW_MSG((void)zone_name<char16_t>("\xe9", loc), fmt::format_error,
                    "failed to format time");
-#endif
+  // Valid UTF-8 is kept if it cannot be converted.
+  EXPECT_EQ(zone_name<char>("é", loc), "é");
+  EXPECT_EQ(zone_name<char16_t>("é", loc), u"é");
+  loc = std::locale(loc, new utf8_bool_names());
+  EXPECT_EQ(fmt::format(loc, "{:L} {:L}", true, false), "sí no");
 }
 
 class global_locale_guard {
