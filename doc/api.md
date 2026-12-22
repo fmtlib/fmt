@@ -292,7 +292,7 @@ bloat.
 ### Type Erasure
 
 You can create your own formatting function with compile-time checks and
-small binary footprint, for example ([run](https://godbolt.org/z/b9Pbasvzc)):
+small binary footprint, for example ([run](https://godbolt.org/z/9j888fGKh)):
 
 ```c++
 #include <fmt/format.h>
