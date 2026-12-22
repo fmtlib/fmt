@@ -21,15 +21,18 @@ TEST(unicode_test, use_utf8) { EXPECT_TRUE(fmt::detail::use_utf8); }
 
 TEST(unicode_test, legacy_locale) {
   auto loc = get_locale("be_BY.CP1251", "Belarusian_Belarus.1251");
-  if (loc == std::locale::classic()) return;
+  if (loc == std::locale::classic()) GTEST_SKIP() << "no CP1251 locale";
 
   auto s = std::string();
   try {
     s = fmt::format(loc, "Дзень тыдня: {:L}", fmt::weekday(1));
   } catch (const fmt::format_error& e) {
-    // Formatting can fail due to an unsupported encoding.
-    fmt::print("Format error: {}\n", e.what());
-    return;
+#if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
+    // wchar_t from the library is not Unicode here, so only UTF-8 is accepted.
+    GTEST_SKIP() << e.what();
+#else
+    FAIL() << e.what();
+#endif
   }
 
 #if !FMT_GCC_VERSION || FMT_GCC_VERSION >= 500

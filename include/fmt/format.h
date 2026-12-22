@@ -2375,10 +2375,10 @@ template <typename Char> inline auto decimal_point(locale_ref loc) -> Char {
 FMT_API auto write_codecvt(buffer<wchar_t>& out, string_view in, locale_ref loc)
     -> bool;
 
-// Writes `in`, which is in the encoding of the locale, to `buf`. If the literal
-// encoding is UTF-8 and the locale has its own codecvt facet, converts `in` to
-// UTF-8 (LWG 4090) provided that wchar_t is Unicode; otherwise `in` must be
-// valid UTF-8 already. Returns false if it isn't or if the conversion fails.
+// Writes `in`, which is in the encoding of the locale, to `buf`, converted to
+// UTF-8 (LWG 4090) where needs_transcoding says so (see there for when).
+// Otherwise, if the literal encoding is UTF-8, `in` must be valid UTF-8
+// already. Returns false if it isn't or if the conversion fails.
 FMT_API auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     -> bool;
 

@@ -348,13 +348,14 @@ auto write_tm_str(OutputIt out, string_view sv, const std::locale& loc)
   FMT_INDETERMINATE auto utf8 = memory_buffer();
   if (!write_encoded(utf8, sv, loc))
     FMT_THROW(format_error("failed to format time"));
-  if (sizeof(Char) == 1) {  // char8_t
-    for (char c : utf8) buf.push_back(static_cast<Char>(c));
-    return get_iterator(buf, out);
-  }
-  for_each_codepoint({utf8.data(), utf8.size()}, [&](uint32_t cp, string_view) {
+  auto text = string_view(utf8.data(), utf8.size());
+  for_each_codepoint(text, [&](uint32_t cp, string_view s) {
     if (cp == invalid_code_point)
       FMT_THROW(format_error("failed to format time"));
+    if (sizeof(Char) == 1) {  // char8_t
+      for (char c : s) buf.push_back(static_cast<Char>(c));
+      return true;
+    }
     if (sizeof(Char) == 2 && cp > 0xffff) {
       buf.push_back(static_cast<Char>(0xd7c0 + (cp >> 10)));
       cp = 0xdc00 + (cp & 0x3ff);

@@ -1384,9 +1384,13 @@ inline auto is_utf8(string_view s) -> bool {
   return valid;
 }
 
-// Returns true if `in` from `loc` must be converted to UTF-8: the literal
-// encoding is UTF-8 and the locale has its own codecvt facet. A locale that
-// only replaces other facets of the classic one keeps UTF-8 strings as is.
+// Returns true if `in` from `loc` must be converted to UTF-8 through the
+// locale's wchar_t codecvt facet. Never if the literal encoding is not UTF-8
+// or the locale keeps the classic facet. Otherwise:
+// - where wchar_t is Unicode (__STDC_ISO_10646__, e.g. glibc): always;
+// - on Windows: unless `in` is valid UTF-8 and the facet maps bytes to the
+//   same code points, as MSVC's facet for copies of the classic locale does;
+// - elsewhere (e.g. macOS): never, since wchar_t may not be Unicode.
 inline auto needs_transcoding(string_view in, const locale& loc) -> bool {
   using cvt = std::codecvt<wchar_t, char, std::mbstate_t>;
   const auto& classic = locale::classic();
@@ -1394,8 +1398,6 @@ inline auto needs_transcoding(string_view in, const locale& loc) -> bool {
       &use_facet<cvt>(loc) == &use_facet<cvt>(classic))
     return false;
 #  ifdef _WIN32
-  // MSVC gives copies of the classic locale their own facet, which maps each
-  // byte to the same code point. Valid UTF-8 is kept as is with such a facet.
   FMT_INDETERMINATE auto probe = basic_memory_buffer<wchar_t, 2>();
   return !is_utf8(in) || !write_codecvt(probe, "\x80\xa0", loc) ||
          basic_string_view<wchar_t>(probe.data(), probe.size()) != L"\x80\xa0";
@@ -1403,7 +1405,6 @@ inline auto needs_transcoding(string_view in, const locale& loc) -> bool {
   ignore_unused(in);
   return true;
 #  else
-  // wchar_t from the library may not be Unicode, so only UTF-8 is accepted.
   ignore_unused(in);
   return false;
 #  endif
