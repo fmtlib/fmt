@@ -62,8 +62,14 @@ TEST(unicode_test, legacy_locale_bool) {
   auto loc = get_locale("be_BY.CP1251", "Belarusian_Belarus.1251");
   if (loc == std::locale::classic()) GTEST_SKIP() << "no CP1251 locale";
   loc = std::locale(loc, new cp1251_bool_names());
+#if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
+  // wchar_t from the library is not Unicode here, so only UTF-8 is accepted.
+  EXPECT_THROW_MSG((void)fmt::format(loc, "{:L}", true), fmt::format_error,
+                   "failed to format bool");
+#else
   EXPECT_EQ(fmt::format(loc, "{:L} {:L} {:4L}|", true, false, false),
             "так не не  |");
+#endif
 }
 
 // Converts each byte to the code point with the same value (Latin-1).
@@ -105,6 +111,9 @@ auto zone_name(const char* name,
 }
 
 TEST(unicode_test, localized_bool_and_zone) {
+#if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
+  GTEST_SKIP() << "char strings use the codecvt only if wchar_t is Unicode";
+#endif
   auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
   loc = std::locale(loc, new latin1_bool_names());
   EXPECT_EQ(fmt::format(loc, "{:L} {:L} {:3L}|", true, false, true),
@@ -121,7 +130,7 @@ TEST(unicode_test, localized_bool_and_zone) {
   auto tm = std::tm();
   char zone[] = "\xe9";
   if (fmt::detail::set_tm_zone(tm, zone)) {
-    EXPECT_EQ(fmt::format(loc, "{:L%Z}", tm), "é");
+    EXPECT_EQ(fmt::format(loc, fmt::runtime("{:L%Z}"), tm), "é");
   }
 }
 
@@ -138,6 +147,9 @@ std::string sized_bool_names::do_falsename() const {
 }
 
 TEST(unicode_test, bool_name_size) {
+#if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
+  GTEST_SKIP() << "char strings use the codecvt only if wchar_t is Unicode";
+#endif
   auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
   loc = std::locale(loc, new sized_bool_names());
   EXPECT_EQ(fmt::format(loc, "{:2L}|", true), "  |");
@@ -185,12 +197,15 @@ TEST(unicode_test, conversion_error) {
   loc = std::locale(loc, new latin1_bool_names());
   EXPECT_THROW_MSG((void)fmt::format(loc, "{:L}", true), fmt::format_error,
                    "failed to format bool");
-  EXPECT_THROW_MSG((void)zone_name<char>("UTC", loc), fmt::format_error,
-                   "failed to format time");
   EXPECT_THROW_MSG((void)zone_name<wchar_t>("UTC", loc), fmt::format_error,
+                   "failed to format time");
+  // char strings use the codecvt only if wchar_t is Unicode.
+#if defined(_WIN32) || defined(__STDC_ISO_10646__)
+  EXPECT_THROW_MSG((void)zone_name<char>("UTC", loc), fmt::format_error,
                    "failed to format time");
   EXPECT_THROW_MSG((void)zone_name<char16_t>("UTC", loc), fmt::format_error,
                    "failed to format time");
+#endif
 }
 
 class global_locale_guard {
@@ -215,6 +230,9 @@ std::string switching_bool_names::do_truename() const {
 }
 
 TEST(unicode_test, global_locale_bool) {
+#if !defined(_WIN32) && !defined(__STDC_ISO_10646__)
+  GTEST_SKIP() << "char strings use the codecvt only if wchar_t is Unicode";
+#endif
   auto loc = std::locale(std::locale::classic(), new latin1_codecvt());
   {
     global_locale_guard guard(std::locale(loc, new latin1_bool_names()));

@@ -1375,14 +1375,38 @@ FMT_FUNC auto write_codecvt(buffer<wchar_t>& out, string_view in,
   return true;
 }
 
-// Returns true if strings from `loc` must be converted to UTF-8: the literal
+inline auto is_utf8(string_view s) -> bool {
+  bool valid = true;
+  for_each_codepoint(s, [&](uint32_t cp, string_view) {
+    valid = cp != invalid_code_point;
+    return valid;
+  });
+  return valid;
+}
+
+// Returns true if `in` from `loc` must be converted to UTF-8: the literal
 // encoding is UTF-8 and the locale has its own codecvt facet. A locale that
 // only replaces other facets of the classic one keeps UTF-8 strings as is.
-inline auto needs_transcoding(const locale& loc) -> bool {
+inline auto needs_transcoding(string_view in, const locale& loc) -> bool {
   using cvt = std::codecvt<wchar_t, char, std::mbstate_t>;
   const auto& classic = locale::classic();
-  return use_utf8 && loc != classic &&
-         &use_facet<cvt>(loc) != &use_facet<cvt>(classic);
+  if (!use_utf8 || loc == classic ||
+      &use_facet<cvt>(loc) == &use_facet<cvt>(classic))
+    return false;
+#  ifdef _WIN32
+  // MSVC gives copies of the classic locale their own facet, which maps each
+  // byte to the same code point. Valid UTF-8 is kept as is with such a facet.
+  auto probe = basic_memory_buffer<wchar_t, 2>();
+  return !is_utf8(in) || !write_codecvt(probe, "\x80\xa0", loc) ||
+         basic_string_view<wchar_t>(probe.data(), probe.size()) != L"\x80\xa0";
+#  elif defined(__STDC_ISO_10646__)
+  ignore_unused(in);
+  return true;
+#  else
+  // wchar_t from the library may not be Unicode, so only UTF-8 is accepted.
+  ignore_unused(in);
+  return false;
+#  endif
 }
 
 inline auto transcode_to_utf8(buffer<char>& buf, string_view in,
@@ -1399,21 +1423,20 @@ inline auto transcode_to_utf8(buffer<char>& buf, string_view in,
 FMT_FUNC auto write_encoded(buffer<char>& buf, string_view in, locale_ref loc)
     -> bool {
   auto locale = loc.get<detail::locale>();
-  if (needs_transcoding(locale)) return transcode_to_utf8(buf, in, locale);
+  if (needs_transcoding(in, locale)) return transcode_to_utf8(buf, in, locale);
+  if (use_utf8 && !is_utf8(in)) return false;
   buf.append(in.begin(), in.end());
   return true;
 }
 
 inline auto encode_bool_name(std::string name, const locale& loc)
     -> std::string {
-  if (!needs_transcoding(loc)) return name;
   FMT_INDETERMINATE auto buf = memory_buffer();
-  if (!transcode_to_utf8(buf, name, loc))
+  if (!write_encoded(buf, name, loc))
     FMT_THROW(format_error("failed to format bool"));
   return {buf.data(), buf.size()};
 }
-inline auto encode_bool_name(std::wstring name, const locale&)
-    -> std::wstring {
+inline auto encode_bool_name(std::wstring name, const locale&) -> std::wstring {
   return name;
 }
 
@@ -1423,8 +1446,7 @@ FMT_FUNC auto bool_name_impl(bool value, locale_ref loc)
   // The same locale is used to look up and to convert the name.
   auto locale = loc.get<detail::locale>();
   auto& facet = use_facet<numpunct<Char>>(locale);
-  return encode_bool_name(value ? facet.truename() : facet.falsename(),
-                          locale);
+  return encode_bool_name(value ? facet.truename() : facet.falsename(), locale);
 }
 
 FMT_FUNC auto write_loc(appender out, loc_value value,
