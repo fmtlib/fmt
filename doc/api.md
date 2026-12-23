@@ -819,6 +819,11 @@ configuring CMake.
     - `2` - disables locale support by default, some Unicode features, and
       named arguments, and applies more aggressive optimizations
 
+- **`FMT_CHECK_UNUSED_ARGS`**: When set to `1`, passing an argument that no
+  replacement field references is a compile-time error. Calls with named
+  arguments and runtime format strings are not checked, and only the first 64
+  arguments are tracked. The default is `0`.
+
 ### Binary Size Optimization
 
 To minimize the binary footprint of {fmt} as much as possible at the cost of

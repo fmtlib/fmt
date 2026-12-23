@@ -78,6 +78,10 @@ add_fmt_test(enforce-checks-test)
 target_compile_definitions(enforce-checks-test
                            PRIVATE -DFMT_ENFORCE_COMPILE_STRING)
 
+add_fmt_test(unused-args-test)
+target_compile_definitions(unused-args-test
+                           PRIVATE -DFMT_CHECK_UNUSED_ARGS=1)
+
 add_executable(perf-sanity perf-sanity.cc)
 target_link_libraries(perf-sanity fmt::fmt)
 

@@ -97,7 +97,7 @@ template <typename Char, typename... T> struct basic_fstring {
                 std::is_convertible<const S&, basic_string_view<Char>>::value)>
   FMT_CONSTEVAL FMT_ALWAYS_INLINE basic_fstring(const S& s) : str_(s) {
     if (FMT_USE_CONSTEVAL)
-      detail::parse_format_string<Char>(s, checker(s, arg_pack()));
+      detail::check_format_string<Char>(s, checker(s, arg_pack()));
   }
   template <typename S,
             FMT_ENABLE_IF(std::is_base_of<detail::compile_string, S>::value&&
@@ -105,7 +105,7 @@ template <typename Char, typename... T> struct basic_fstring {
   FMT_ALWAYS_INLINE basic_fstring(const S&) : str_(S()) {
     FMT_CONSTEXPR auto sv = basic_string_view<Char>(S());
     FMT_CONSTEXPR int ignore =
-        (parse_format_string(sv, checker(sv, arg_pack())), 0);
+        (detail::check_format_string(sv, checker(sv, arg_pack())), 0);
     detail::ignore_unused(ignore);
   }
   basic_fstring(runtime_format_string<Char> fmt) : str_(fmt.str) {}

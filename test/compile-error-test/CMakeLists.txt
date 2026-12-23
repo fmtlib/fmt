@@ -48,6 +48,23 @@ function (expect_compile name code_fragment)
   endif ()
 endfunction ()
 
+# Adds an error test compiled with FMT_CHECK_UNUSED_ARGS=1.
+macro (expect_unused_arg_error name code)
+  set(saved_fmt_headers "${fmt_headers}")
+  set(fmt_headers "#define FMT_CHECK_UNUSED_ARGS 1\n${fmt_headers}")
+  expect_compile(
+    ${name}
+    "
+    #if FMT_USE_CONSTEVAL
+      ${code}
+    #else
+      #error
+    #endif
+    "
+    ERROR)
+  set(fmt_headers "${saved_fmt_headers}")
+endmacro ()
+
 # Generates a source file for non-error test with `non_error_test_content` and
 # CMake project file with all error and single non-error test targets.
 function (run_tests)
@@ -273,4 +290,13 @@ if (CMAKE_CXX_STANDARD GREATER_EQUAL 20)
 endif ()
 
 # Run all tests
+if (CMAKE_CXX_STANDARD GREATER_EQUAL 20)
+  expect_unused_arg_error(unused-arg-automatic-error
+                          "fmt::format(\"{}\", 1, 2);")
+  expect_unused_arg_error(unused-arg-manual-error
+                          "fmt::format(\"{1}\", 1, 2);")
+  expect_unused_arg_error(unused-arg-wide-error
+                          "fmt::format(L\"{}\", 1, 2);")
+endif ()
+
 run_tests()

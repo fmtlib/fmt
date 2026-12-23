@@ -929,6 +929,12 @@ template <typename Char = char> class parse_context {
   FMT_CONSTEXPR void check_dynamic_spec(int arg_id);
 };
 
+// Set to 1 to make format arguments that no replacement field references a
+// compile-time error.
+#ifndef FMT_CHECK_UNUSED_ARGS
+#  define FMT_CHECK_UNUSED_ARGS 0
+#endif
+
 #ifndef FMT_USE_LOCALE
 #  define FMT_USE_LOCALE (FMT_OPTIMIZE_SIZE <= 1)
 #endif
@@ -1275,6 +1281,7 @@ class compile_parse_context : public parse_context<Char> {
  private:
   int num_args_;
   const type* types_;
+  unsigned long long used_args_ = 0;  // A bit per referenced argument.
   using base = parse_context<Char>;
 
  public:
@@ -1285,6 +1292,16 @@ class compile_parse_context : public parse_context<Char> {
 
   constexpr auto num_args() const -> int { return num_args_; }
   constexpr auto arg_type(int id) const -> type { return types_[id]; }
+
+  FMT_CONSTEXPR void mark_used(int id) {
+    if (id >= 0 && id < 64) used_args_ |= 1ull << id;
+  }
+  // Only the first 64 arguments are tracked. Also returns true if references
+  // cannot be recorded because do_check_arg_id is unable to downcast.
+  constexpr auto is_used(int id) const -> bool {
+    return (FMT_GCC_VERSION && FMT_GCC_VERSION < 1200) || id >= 64 ||
+           (used_args_ >> id & 1) != 0;
+  }
 
   FMT_CONSTEXPR auto next_arg_id() -> int {
     int id = base::next_arg_id();
@@ -1785,7 +1802,22 @@ class format_string_checker {
   FMT_NORETURN FMT_CONSTEXPR void on_error(const char* message) {
     report_error(message);
   }
+
+  // Calls with named arguments are not checked.
+  FMT_CONSTEXPR void check_unused_args() {
+    if (!FMT_CHECK_UNUSED_ARGS || NUM_NAMED_ARGS != 0 || DYNAMIC_NAMES) return;
+    for (int i = 0; i < NUM_ARGS; ++i) {
+      if (!context_.is_used(i)) on_error("unused argument");
+    }
+  }
 };
+
+template <typename Char, typename Checker>
+FMT_CONSTEXPR void check_format_string(basic_string_view<Char> fmt,
+                                       Checker&& checker) {
+  parse_format_string(fmt, checker);
+  checker.check_unused_args();
+}
 
 /// A contiguous memory buffer with an optional growing ability. It is an
 /// internal class and shouldn't be used directly, only via `memory_buffer`.
@@ -2465,6 +2497,7 @@ FMT_CONSTEXPR void parse_context<Char>::do_check_arg_id(int arg_id) {
   if (detail::is_constant_evaluated() && use_constexpr_cast) {
     auto ctx = static_cast<detail::compile_parse_context<Char>*>(this);
     if (arg_id >= ctx->num_args()) report_error("argument not found");
+    ctx->mark_used(arg_id);
   }
 }
 
@@ -2754,7 +2787,7 @@ template <typename... T> struct fstring {
                          std::is_reference<T>::value)...>() == 0,
                   "passing views as lvalues is disallowed");
     if (FMT_USE_CONSTEVAL)
-      parse_format_string<char>(str, checker(str, arg_pack()));
+      detail::check_format_string<char>(str, checker(str, arg_pack()));
     constexpr bool unused = detail::enforce_compile_checks<sizeof(s) != 0>();
     (void)unused;
   }
@@ -2762,7 +2795,7 @@ template <typename... T> struct fstring {
             FMT_ENABLE_IF(std::is_convertible<const S&, string_view>::value)>
   FMT_CONSTEVAL FMT_ALWAYS_INLINE fstring(const S& s) : str(s) {
     if (FMT_USE_CONSTEVAL)
-      detail::parse_format_string<char>(str, checker(str, arg_pack()));
+      detail::check_format_string<char>(str, checker(str, arg_pack()));
     constexpr bool unused = detail::enforce_compile_checks<sizeof(s) != 0>();
     (void)unused;
   }
@@ -2771,7 +2804,8 @@ template <typename... T> struct fstring {
                               std::is_same<typename S::char_type, char>::value)>
   FMT_ALWAYS_INLINE fstring(const S&) : str(S()) {
     FMT_CONSTEXPR auto sv = string_view(S());
-    FMT_CONSTEXPR int x = (parse_format_string(sv, checker(sv, arg_pack())), 0);
+    FMT_CONSTEXPR int x =
+        (detail::check_format_string(sv, checker(sv, arg_pack())), 0);
     detail::ignore_unused(x);
   }
   fstring(runtime_format_string<> fmt) : str(fmt.str) {}
