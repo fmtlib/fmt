@@ -1377,6 +1377,19 @@ TEST(format_test, high_precision_long_double) {
   EXPECT_EQ(buffer, fmt::format("{:.0f}", large));
 }
 
+TEST(format_test, zero_fixed_precision_uses_small_intermediate) {
+  auto specs = fmt::format_specs();
+  specs.set_type(fmt::presentation_type::fixed);
+  auto buffer = fmt::memory_buffer();
+  EXPECT_EQ(-10000, fmt::detail::format_float(0.0, 10000, specs, false, buffer));
+  EXPECT_EQ(1u, buffer.size());
+
+  char output[8] = {};
+  auto result = fmt::format_to_n(output, sizeof(output), "{:.10000f}", 0.0);
+  EXPECT_EQ(10002u, result.size);
+  EXPECT_EQ("0.000000", fmt::string_view(output, sizeof(output)));
+}
+
 TEST(format_test, large_precision) {
   // Iterator used to abort the actual output.
   struct throwing_iterator {
