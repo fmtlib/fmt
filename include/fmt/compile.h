@@ -204,7 +204,13 @@ template <typename Char> struct runtime_named_field {
       [[maybe_unused]] basic_string_view<Char> arg_name, const T& arg) -> bool {
     if constexpr (is_named_arg<typename std::remove_cv<T>::type>::value) {
       if (arg_name == arg.name) {
-        out = write<Char>(out, arg.value);
+        using value_type = remove_cvref_t<decltype(arg.value)>;
+        if constexpr (use_format_as<value_type>::value ||
+                      use_format_as_member<value_type>::value) {
+          out = field<Char, value_type, 0>().format(out, arg.value);
+        } else {
+          out = write<Char>(out, arg.value);
+        }
         return true;
       }
     }

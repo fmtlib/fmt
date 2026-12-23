@@ -620,4 +620,6 @@ TEST(compile_test, format_as) {
   // Use a format string other than "{}" so that formatting goes through the
   // compiled field path rather than the to_string fast path.
   EXPECT_EQ("[42]", fmt::format(FMT_COMPILE("[{}]"), type_with_format_as{42}));
+  EXPECT_EQ("42", fmt::format(FMT_COMPILE("{arg}"),
+                              fmt::arg("arg", type_with_format_as{42})));
 }
