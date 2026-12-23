@@ -177,6 +177,9 @@ template <typename Char, typename V, int N> struct field {
     const V& arg = get_arg_checked<V, N>(args...);
     if constexpr (std::is_convertible<V, basic_string_view<Char>>::value &&
                   !std::is_same<V, nullptr_t>::value) {
+      if constexpr (std::is_pointer<V>::value) {
+        if (!arg) report_error("string pointer is null");
+      }
       auto s = basic_string_view<Char>(arg);
       return copy<Char>(s.begin(), s.end(), out);
     } else if constexpr (use_format_as<V>::value) {

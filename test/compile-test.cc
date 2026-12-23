@@ -358,6 +358,8 @@ TEST(compile_test, text_and_arg) {
   EXPECT_EQ(">>>42<<<", fmt::format(FMT_COMPILE(">>>{}<<<"), 42));
   EXPECT_EQ("42!", fmt::format(FMT_COMPILE("{}!"), 42));
   EXPECT_EQ("0x0!", fmt::format(FMT_COMPILE("{}!"), nullptr));
+  const char* null = nullptr;
+  EXPECT_THROW((void)fmt::format(FMT_COMPILE("{}!"), null), fmt::format_error);
 }
 
 TEST(compile_test, unknown_format_fallback) {
