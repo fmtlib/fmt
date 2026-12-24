@@ -837,7 +837,7 @@ struct formatter<
         return {v.*(&getter::c)};  // Access c through the derived class.
       }
     };
-    return formatter<all>::format(getter::get(value), ctx);
+    return formatter<all, Char>::format(getter::get(value), ctx);
   }
 };
 
