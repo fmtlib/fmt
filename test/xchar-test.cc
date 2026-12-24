@@ -8,6 +8,7 @@
 #include "fmt/xchar.h"
 
 #include <complex>
+#include <queue>
 #include <vector>
 
 #include "fmt/chrono.h"
@@ -217,6 +218,13 @@ TEST(xchar_test, join_bytes) {
   EXPECT_EQ(fmt::format(L"{}", fmt::join(v, L", ")), L"1, 2, 3");
 }
 #endif
+
+TEST(xchar_test, container_adaptor) {
+  auto q = std::queue<int>();
+  q.push(1);
+  q.push(2);
+  EXPECT_EQ(fmt::format(L"{}", q), L"[1, 2]");
+}
 
 enum streamable_enum {};
 
