@@ -1415,6 +1415,10 @@ TEST(format_test, large_precision) {
                                   fmt::detail::max_value<int>()),
                    std::runtime_error, "aborted");
 
+  EXPECT_THROW_MSG(fmt::format_to(it, fmt::runtime("{:.{}f}"), 0.0,
+                                  fmt::detail::max_value<int>()),
+                   std::runtime_error, "aborted");
+
   EXPECT_THROW_MSG(fmt::format_to(it, fmt::runtime("{:#.{}e}"), 1.0,
                                   fmt::detail::max_value<int>() - 1),
                    std::runtime_error, "aborted");

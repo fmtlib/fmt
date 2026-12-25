@@ -3559,7 +3559,7 @@ FMT_CONSTEXPR20 auto write_fixed(OutputIt out, const DecimalFP& f,
     num_zeros = specs.precision;
   }
   bool pointy = num_zeros != 0 || significand_size != 0 || specs.alt();
-  size += 1 + (pointy ? 1 : 0) + num_zeros + trailing_zeros;
+  size += 1LL + (pointy ? 1 : 0) + num_zeros + trailing_zeros;
   return write_padded<Char, align::right>(
       out, specs, static_cast<size_t>(size), [&](iterator it) {
         if (s != sign::none) *it++ = detail::getsign<Char>(s);
