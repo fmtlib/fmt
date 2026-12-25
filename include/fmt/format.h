@@ -3969,8 +3969,12 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> value)
   return copy_noinline<Char>(value.begin(), value.end(), out);
 }
 
+// Pointers are excluded so that a mutable C string goes through the
+// write(OutputIt, const Char*) overload below, which reports a null
+// string pointer instead of constructing a string view from it.
 template <typename Char, typename OutputIt, typename T,
-          FMT_ENABLE_IF(has_to_string_view<T>::value)>
+          FMT_ENABLE_IF(has_to_string_view<T>::value &&
+                        !std::is_pointer<T>::value)>
 constexpr auto write(OutputIt out, const T& value) -> OutputIt {
   return write<Char>(out, detail::to_string_view(value));
 }

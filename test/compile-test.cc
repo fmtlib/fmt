@@ -360,6 +360,12 @@ TEST(compile_test, text_and_arg) {
   EXPECT_EQ("0x0!", fmt::format(FMT_COMPILE("{}!"), nullptr));
   const char* null = nullptr;
   EXPECT_THROW((void)fmt::format(FMT_COMPILE("{}!"), null), fmt::format_error);
+  char* mutable_null = nullptr;
+  EXPECT_THROW((void)fmt::format(FMT_COMPILE("{}"), mutable_null),
+               fmt::format_error);
+  EXPECT_THROW(
+      (void)fmt::format(FMT_COMPILE("{x}"), fmt::arg("x", mutable_null)),
+      fmt::format_error);
 }
 
 TEST(compile_test, unknown_format_fallback) {
