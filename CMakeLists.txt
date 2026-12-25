@@ -292,6 +292,7 @@ foreach (
   printf.h
   ranges.h
   std.h
+  struct.h
   xchar.h)
   set(FMT_HEADERS ${FMT_HEADERS} include/fmt/${header})
 endforeach ()

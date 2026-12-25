@@ -256,6 +256,7 @@ class CxxHandler(BaseHandler):
             "printf.h",
             "ranges.h",
             "std.h",
+            "struct.h",
             "xchar.h",
         ]
 

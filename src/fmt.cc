@@ -67,10 +67,12 @@ module;
 #include <climits>
 #include <version>
 
-// fmt/enum.h uses C++26 reflection if it is available.
+// fmt/enum.h and fmt/struct.h use C++26 reflection if it is available.
 #if defined(__cpp_impl_reflection) && __has_include(<meta>)
 #  include <array>
 #  include <meta>
+#  include <ranges>
+#  include <tuple>
 #endif
 
 #if __has_include(<cxxabi.h>)
@@ -153,6 +155,7 @@ extern "C++" {
 #include "fmt/printf.h"
 #include "fmt/ranges.h"
 #include "fmt/std.h"
+#include "fmt/struct.h"
 #include "fmt/xchar.h"
 
 #ifdef FMT_ATTACH_TO_GLOBAL_MODULE
