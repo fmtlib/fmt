@@ -152,12 +152,21 @@ TEST(compile_test, named) {
                         fmt::arg("a1", "bar")));
   EXPECT_EQ("foobar", fmt::format(FMT_COMPILE("{}{a1}"), fmt::arg("a0", "foo"),
                                   fmt::arg("a1", "bar")));
-  EXPECT_EQ("foofoo", fmt::format(FMT_COMPILE("{a0}{}"), fmt::arg("a0", "foo"),
-                                  fmt::arg("a1", "bar")));
   EXPECT_EQ("foobar", fmt::format(FMT_COMPILE("{0}{a1}"), fmt::arg("a0", "foo"),
                                   fmt::arg("a1", "bar")));
   EXPECT_EQ("foobar", fmt::format(FMT_COMPILE("{a0}{1}"), fmt::arg("a0", "foo"),
                                   fmt::arg("a1", "bar")));
+  // A named argument switches the compiled parser to manual indexing, the
+  // same way parse_context::check_arg_id(name) does in the runtime parser,
+  // so explicit indices after a named argument are allowed (and address the
+  // full argument list, named arguments included).
+  EXPECT_EQ("foofoo", fmt::format(FMT_COMPILE("{a0}{0}"), fmt::arg("a0", "foo"),
+                                  fmt::arg("a1", "bar")));
+  // Automatic indexing after a named argument is rejected at compile time
+  // (see compile-error-test); the equivalent runtime format throws:
+  EXPECT_THROW(fmt::format("{a0}{}", fmt::arg("a0", "foo"),
+                           fmt::arg("a1", "bar")),
+               fmt::format_error);
 
   EXPECT_EQ("foobar",
             fmt::format(FMT_COMPILE("{}{a1}"), "foo", fmt::arg("a1", "bar")));
@@ -182,6 +191,13 @@ TEST(compile_test, named) {
             fmt::format(FMT_COMPILE("{a0} {a1}"), "a0"_a = 41, "a1"_a = 43));
   EXPECT_EQ("41 43",
             fmt::format(FMT_COMPILE("{a1} {a0}"), "a0"_a = 43, "a1"_a = 41));
+  // Manual indexing after a statically-named argument is allowed for the
+  // same reason as with runtime-named arguments above.
+  EXPECT_EQ("33", fmt::format(FMT_COMPILE("{a}{0}"), "a"_a = 3, 1));
+  EXPECT_EQ("33 1",
+            fmt::format(FMT_COMPILE("{a}{0} {1}"), "a"_a = 3, 1, 2));
+  EXPECT_EQ("ff 255",
+            fmt::format(FMT_COMPILE("{a:x} {0}"), "a"_a = 255, 1));
 
   // A statically-named argument with a format spec compiles to spec_field,
   // which passes the argument to make_format_args as const (#4866).
