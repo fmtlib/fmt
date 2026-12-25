@@ -771,6 +771,10 @@ struct formatter<tuple_join_view<Tuple, Char>, Char,
       if (end != end1)
         report_error("incompatible format specs for tuple elements");
     }
+#else
+    auto empty_ctx = parse_context<Char>({});
+    std::get<std::tuple_size<Tuple>::value - N>(formatters_).parse(empty_ctx);
+    if (N > 1) do_parse(ctx, std::integral_constant<size_t, N - 1>());
 #endif
     return end;
   }
