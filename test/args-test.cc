@@ -149,6 +149,13 @@ TEST(args_test, reserve) {
   EXPECT_EQ("1.5 and 42", result);
 }
 
+TEST(args_test, reserve_after_named_arg) {
+  fmt::dynamic_format_arg_store<fmt::format_context> store;
+  store.push_back(fmt::arg("a", 42));
+  store.reserve(10, 10);
+  EXPECT_EQ(fmt::vformat("{a}", store), "42");
+}
+
 struct copy_throwable {
   copy_throwable() {}
   copy_throwable(const copy_throwable&) { throw "deal with it"; }
