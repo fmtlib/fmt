@@ -67,6 +67,15 @@ Link your target to `fmt::fmt-module` and import `fmt` instead of including a
       fmt::print("Hello, world!\n");
     }
 
+If some source files include {fmt} headers and others use `import fmt;`,
+define `FMT_ATTACH_TO_GLOBAL_MODULE` when building the module. For example,
+when using `add_subdirectory`:
+
+    target_compile_definitions(fmt-module PRIVATE FMT_ATTACH_TO_GLOBAL_MODULE)
+
+Use only one form in each translation unit. Check transitive includes before
+importing the module.
+
 {fmt} builds the module with CMake's native C++ module support when using
 CMake 3.28 or newer with the Ninja generator (Ninja 1.11 or newer) and GCC 15
 or Clang 16 (with `clang-scan-deps`) or newer, or with Visual Studio 2022 17.4
