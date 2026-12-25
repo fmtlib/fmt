@@ -222,10 +222,7 @@ FMT_CONSTEXPR20 inline auto clz(uint64_t x) -> int {
   return n;
 }
 
-// A class, not a struct: dragonbox::get_cached_power returns it and MSVC
-// mangles the class key.
-class uint128 {
- public:
+struct uint128 {
   uint64_t lo;
   uint64_t hi;
 
