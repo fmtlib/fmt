@@ -5,6 +5,7 @@ project(compile-error-test CXX)
 
 set(fmt_headers
     "
+  #include <fmt/compile.h>
   #include <fmt/format.h>
   #include <fmt/xchar.h>
   #include <fmt/ostream.h>
@@ -271,6 +272,34 @@ if (CMAKE_CXX_STANDARD GREATER_EQUAL 20)
     "
     ERROR)
 endif ()
+
+# A named argument switches the compiled parser to manual indexing, like the
+# runtime parser does, so explicit indices after it are fine while automatic
+# indexing after it is rejected.
+expect_compile(
+  compile-named-then-manual
+  "fmt::format(FMT_COMPILE(\"{a}{0}\"), fmt::arg(\"a\", 3), 1);")
+expect_compile(
+  compile-named-then-automatic-error
+  "fmt::format(FMT_COMPILE(\"{a0}{}\"), fmt::arg(\"a0\", \"foo\"), fmt::arg(\"a1\", \"bar\"));"
+  ERROR)
+expect_compile(
+  compile-static-named-then-manual
+  "
+  #if FMT_USE_NONTYPE_TEMPLATE_ARGS
+    using namespace fmt::literals;
+    fmt::format(FMT_COMPILE(\"{a}{0}\"), \"a\"_a = 3, 1);
+  #endif
+  ")
+expect_compile(
+  compile-static-named-then-automatic-error
+  "
+  #if FMT_USE_NONTYPE_TEMPLATE_ARGS
+    using namespace fmt::literals;
+    fmt::format(FMT_COMPILE(\"{a}{}\"), \"a\"_a = 3, 1);
+  #endif
+  "
+  ERROR)
 
 # Run all tests
 run_tests()
