@@ -110,7 +110,6 @@ template <typename Char, typename... T> struct basic_fstring {
   }
   basic_fstring(runtime_format_string<Char> fmt) : str_(fmt.str) {}
 
-  FMT_DEPRECATED operator basic_string_view<Char>() const { return str_; }
   auto get() const -> basic_string_view<Char> { return str_; }
 };
 

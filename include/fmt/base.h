@@ -1,4 +1,4 @@
-// Formatting library for C++ - base API compatibility header
+// Formatting library for C++ - base API compatibility header (deprecated)
 //
 // Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
 // All rights reserved.
