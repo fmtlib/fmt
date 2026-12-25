@@ -86,6 +86,13 @@
 - Removed the experimental `fmt::path` class
   (https://github.com/fmtlib/fmt/pull/4953). Thanks @ilazaric.
 
+- Removed deprecated APIs: the `vformat_to` overload for character arrays
+  (use `vformat_to_n`), the implicit conversion of `fmt::format_string` to
+  `fmt::string_view` (use `get()`) and `FMT_DEPRECATED_HEAVY_CORE` (include
+  `fmt/format.h` to use `fmt::format`).
+
+- Changed `fmt::vformat_to` to take the output iterator by value.
+
 - Made `FMT_OPTIMIZE_SIZE` default to 1 when optimizing for size with `-Os` or
   `-Oz`.
 

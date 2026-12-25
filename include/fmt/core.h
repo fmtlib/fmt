@@ -2776,7 +2776,6 @@ template <typename... T> struct fstring {
   }
   fstring(runtime_format_string<> fmt) : str(fmt.str) {}
 
-  FMT_DEPRECATED operator const string_view&() const { return str; }
   auto get() const -> string_view { return str; }
 };
 
@@ -2840,11 +2839,8 @@ inline auto arg(const char* name, const T& arg) -> named_arg<T> {
 
 /// Formats a string and writes the output to `out`.
 template <typename OutputIt,
-          FMT_ENABLE_IF(detail::is_output_iterator<remove_cvref_t<OutputIt>,
-                                                   char>::value)>
-// DEPRECATED! Passing out as a forwarding reference.
-auto vformat_to(OutputIt&& out, string_view fmt, format_args args)
-    -> remove_cvref_t<OutputIt> {
+          FMT_ENABLE_IF(detail::is_output_iterator<OutputIt, char>::value)>
+auto vformat_to(OutputIt out, string_view fmt, format_args args) -> OutputIt {
   FMT_INDETERMINATE detail::buffer_t<char, OutputIt> buf =
       detail::get_buffer<char>(out);
   detail::vformat_to(buf, fmt, args, {});
@@ -2908,13 +2904,6 @@ struct format_to_result {
     return out;
   }
 };
-
-template <size_t N>
-FMT_DEPRECATED auto vformat_to(char (&out)[N], string_view fmt,
-                               format_args args) -> format_to_result {
-  auto result = vformat_to_n(out, N, fmt, args);
-  return {result.out, result.size > N};
-}
 
 template <size_t N, typename... T>
 FMT_INLINE auto format_to(char (&out)[N], format_string<T...> fmt, T&&... args)
@@ -2992,9 +2981,7 @@ FMT_PRAGMA_MSVC(warning(pop))
 FMT_END_EXPORT
 FMT_END_NAMESPACE
 
-// Using fmt::format via fmt/core.h has been deprecated since version 11
-// and now requires an explicit opt in.
-#if defined(FMT_HEADER_ONLY) || defined(FMT_DEPRECATED_HEAVY_CORE)
+#ifdef FMT_HEADER_ONLY
 #  include "format.h"
 #endif
 #endif  // FMT_CORE_H_
