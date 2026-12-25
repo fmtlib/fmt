@@ -1,73 +1,403 @@
 # 12.3.0 - TBD
 
-- Added a formatter for `std::exception_ptr` that formats the referenced
-  exception (or `none` when null)
-  (https://github.com/fmtlib/fmt/issues/4808,
-  https://github.com/fmtlib/fmt/pull/4819).
-  Thanks @avikivity and @Atlas-Zero.
+- Replaced Dragonbox and Dragon4 with [Żmij](https://github.com/vitaut/zmij)
+  for all floating-point formatting, including the shortest, fixed-precision,
+  hexadecimal and compile-time (`constexpr`) modes
+  (https://github.com/fmtlib/fmt/issues/4518). Floating-point values without
+  format specifiers are now written into a buffer 2–2.4 times faster. The
+  Dragonbox symbols used by earlier 12.x headers are kept in the compiled
+  library for ABI compatibility.
 
-- Added unwinding of nested exceptions created via
-  `std::throw_with_nested` to the `std::exception` formatter, joining each
-  level with `": "` (https://github.com/fmtlib/fmt/pull/4844).
-  Thanks @avikivity.
+- Added `fmt/enum.h` with experimental annotations that control enum formatting
+  using C++26 reflection. `fmt::as_identifiers` formats an enum as the
+  identifier of the matching enumerator and `fmt::as_underlying` formats it as
+  its underlying value. For example:
 
-- Exported the ostream formatters (`fmt::basic_ostream_formatter`,
-  `fmt::ostream_formatter`) and `fmt::streamed` from the C++20 module
-  (https://github.com/fmtlib/fmt/pull/4861). Thanks @avikivity.
+  ```c++
+  #include <fmt/enum.h>
+
+  enum class [[=fmt::as_identifiers]] color { red, green, blue };
+  enum class [[=fmt::as_underlying]] opcode : uint8_t { ret = 0xc3 };
+
+  fmt::print("{} {:#x}\n", color::green, opcode::ret);
+  ```
+
+  prints `green 0xc3`. This requires a compiler with C++26 reflection support,
+  e.g. GCC 16 with `-freflection` (https://github.com/fmtlib/fmt/pull/4885,
+  https://github.com/fmtlib/fmt/pull/4899,
+  https://github.com/fmtlib/fmt/pull/4905). Thanks @avikivity.
+
+- Improved C++20 module support: enabled the module by default with
+  AppleClang, exported the ostream formatters and `fmt::streamed`, fixed
+  installing the module, fixed the missing import library for shared
+  `fmt-module` on Windows and missing exports elsewhere, fixed the build with
+  libc++ 23, and stopped enabling the module when `clang-scan-deps` is
+  unavailable (https://github.com/fmtlib/fmt/pull/4861,
+  https://github.com/fmtlib/fmt/issues/5023,
+  https://github.com/fmtlib/fmt/pull/5029,
+  https://github.com/fmtlib/fmt/pull/4868,
+  https://github.com/fmtlib/fmt/issues/4820,
+  https://github.com/fmtlib/fmt/pull/4867).
+  Thanks @avikivity, @YunchengLiu, @mstorsjo and @Skylion007.
 
 - Documented how to use the C++20 module with CMake, including the
   `fmt::fmt-module` target and compiler requirements
-  (https://github.com/fmtlib/fmt/issues/4237).
+  (https://github.com/fmtlib/fmt/issues/4237,
+  https://github.com/fmtlib/fmt/pull/4891). Thanks @way4sahil.
 
-- Optimized 128-bit integer formatting by reducing the value to 64-bit
-  chunks instead of doing repeated 128-bit division, giving a ~5x speedup
-  on full-range values.
+- Added support for fill, alignment and width to the range and tuple
+  formatters. For example:
 
-- Fixed handling of out-of-range floating-point durations in chrono
-  formatting (https://github.com/fmtlib/fmt/pull/4802). Thanks @aizu-m.
+  ```c++
+  fmt::print("{:*>20}", std::vector<int>{1, 2, 3});
+  ```
 
-- Fixed a hang and assertion failure when printing to a pipe whose read
-  end is closed (https://github.com/fmtlib/fmt/issues/4797).
-  Thanks @nikola-sh.
+  prints `***********[1, 2, 3]` (https://github.com/fmtlib/fmt/pull/4910).
+  Thanks @avionicharshit-byte.
 
-- Fixed formatting of out-of-range integers with the `c` presentation
-  type, which previously mangled negative values and silently truncated
-  out-of-range ones (https://github.com/fmtlib/fmt/issues/4839).
-  Thanks @igoloe.
+- Changed formatting of character ranges with the `s` specifier to omit
+  quotes, consistent with `std::format`
+  (https://github.com/fmtlib/fmt/issues/5004,
+  https://github.com/fmtlib/fmt/pull/5005). Thanks @ilazaric.
 
-- Fixed an `FMT_COMPILE` failure for user-defined types formatted via
-  `format_as` (https://github.com/fmtlib/fmt/issues/4794,
-  https://github.com/fmtlib/fmt/pull/4836).
-  Thanks @mjerabek and @upadhyay74aman.
+- Added a formatter for `std::exception_ptr` that formats the referenced
+  exception (or `none` when null) (https://github.com/fmtlib/fmt/issues/4808,
+  https://github.com/fmtlib/fmt/pull/4819). Thanks @Atlas-Zero.
 
-- Fixed the fallback `uint128` bitwise-not implementation
-  (https://github.com/fmtlib/fmt/pull/4813). Thanks @Vcode2407.
+- Added unwinding of nested exceptions created via `std::throw_with_nested` to
+  the `std::exception` formatter, joining each level with `": "`
+  (https://github.com/fmtlib/fmt/pull/4844). Thanks @avikivity.
 
-- Fixed a false positive in `fmt::is_contiguous` by explicitly checking
-  for `operator[]` on the container itself
+- Added support for fill, alignment and width to the `std::exception` and
+  `std::exception_ptr` formatters (https://github.com/fmtlib/fmt/pull/4860).
+  Thanks @s3yato.
+
+- Updated the Unicode printability table used by debug formatting to Unicode
+  17.0 (https://github.com/fmtlib/fmt/issues/4961,
+  https://github.com/fmtlib/fmt/pull/4962). Thanks @FenjuFu.
+
+- Improved display width estimation to treat all East Asian Wide and Fullwidth
+  code points, including emoji such as ✅ and ❌, as two columns wide
+  (https://github.com/fmtlib/fmt/issues/4851,
+  https://github.com/fmtlib/fmt/pull/4896). Thanks @edugomz.
+
+- Improved debug formatting performance of ASCII strings by skipping the
+  Unicode printability lookup (https://github.com/fmtlib/fmt/pull/5078).
+  Thanks @wissaaamm.
+
+- Removed the experimental `fmt::path` class
+  (https://github.com/fmtlib/fmt/pull/4953). Thanks @ilazaric.
+
+- Made `FMT_OPTIMIZE_SIZE` default to 1 when optimizing for size with `-Os` or
+  `-Oz`.
+
+- Enabled compile-time checks of dynamic width and precision in C++14 and
+  C++17 on compilers that provide a builtin for detecting constant evaluation.
+
+- Avoided unnecessary zero-initialization of stack buffers under C++26
+  erroneous behavior, which GCC 16 enables by default in C++26 mode
+  (https://github.com/fmtlib/fmt/pull/5050). Thanks @brevzin.
+
+- Optimized 128-bit integer formatting by reducing the value to 64-bit chunks
+  instead of doing repeated 128-bit division, giving a ~5x speedup on
+  full-range values, and by replacing the remaining division with a
+  multiplication by a reciprocal, giving another ~1.8x speedup on arm64
+  (https://github.com/fmtlib/fmt/issues/5006).
+
+- Optimized padding by filling the buffer in chunks instead of one character
+  at a time in C++20 and later, giving a 10–20% speedup on a table formatting
+  benchmark and much larger ones for large widths
+  (https://github.com/fmtlib/fmt/pull/4959). Thanks @james-panayis.
+
+- Fixed handling of out-of-range floating-point durations and time points in
+  chrono formatting (https://github.com/fmtlib/fmt/pull/4802,
+  https://github.com/fmtlib/fmt/pull/4985). Thanks @aizu-m.
+
+- Fixed issues in chrono formatting:
+
+  - width and alignment being ignored for calendar types such as
+    `std::chrono::day` (https://github.com/fmtlib/fmt/pull/4935)
+  - the weekday and day of the year when formatting `year_month_day`
+    (https://github.com/fmtlib/fmt/pull/4978)
+  - the ISO week number and year for negative years; `%G`, `%g` and `%V` are
+    now also consistent with `strftime` for inconsistent `std::tm` values
+  - subseconds of time points before the epoch
+    (https://github.com/fmtlib/fmt/issues/4975,
+    https://github.com/fmtlib/fmt/pull/4976)
+  - fractional seconds of `sys_time` with periods that don't divide one second
+    (https://github.com/fmtlib/fmt/pull/5034)
+  - signs of negative floating-point durations
+    (https://github.com/fmtlib/fmt/pull/4981)
+  - 12-hour formatting of floating-point durations
+    (https://github.com/fmtlib/fmt/pull/4988)
+  - narrowing of day counts for durations with small representations
+    (https://github.com/fmtlib/fmt/pull/5003)
+  - subseconds being dropped with `%OS`
+    (https://github.com/fmtlib/fmt/pull/5019)
+  - `%Z` giving `GMT` instead of `UTC` for `sys_time` with non-second
+    durations on glibc (https://github.com/fmtlib/fmt/pull/5061)
+  - localized time strings longer than 32 code units
+    (https://github.com/fmtlib/fmt/pull/5056)
+
+  Thanks @IfkumRfnl, @fhgffy, @ReturnKartikey, @vera-rubin, @MokiMeow,
+  @aikhanjum, @chinmayajha and @yss25.
+
+- Made chrono formatting reject specifiers for fields that calendar types
+  don't have, e.g. `fmt::format("{:%Y}", fmt::month(3))` now throws instead of
+  printing `1900` (https://github.com/fmtlib/fmt/pull/5066). Thanks @yss25.
+
+- Removed the dependency on `std::locale` in `fmt/chrono.h` when
+  `FMT_USE_LOCALE` is 0 and made the `L` specifier consistently use the
+  classic locale in this mode. `L` without an explicit locale argument now
+  uses the global locale for calendar types, as it does for numbers
+  (https://github.com/fmtlib/fmt/issues/4941,
+  https://github.com/fmtlib/fmt/pull/4921,
+  https://github.com/fmtlib/fmt/pull/4940,
+  https://github.com/fmtlib/fmt/pull/4947,
+  https://github.com/fmtlib/fmt/pull/4903). Thanks @nebkat and @tiagomacarios.
+
+- Fixed issues in floating-point formatting:
+
+  - `inf` and `nan` being left-aligned when only a width is given
+    (https://github.com/fmtlib/fmt/issues/4894,
+    https://github.com/fmtlib/fmt/pull/4895) and an explicit `0` fill being
+    replaced with spaces for them (https://github.com/fmtlib/fmt/pull/5075)
+  - trailing zeros and digits being dropped with a large precision, e.g.
+    `{:.768f}` (https://github.com/fmtlib/fmt/pull/4960)
+  - an extra leading zero in precision formatting of `long double` values just
+    below a power of 10 (https://github.com/fmtlib/fmt/pull/5010)
+  - too few digits in shortest output of some x87 `long double` powers of 2
+  - a precision-sized intermediate allocation when formatting zero in the
+    fixed notation (https://github.com/fmtlib/fmt/pull/5079)
+
+  Thanks @advitrocks9, @fakstos, @Boulea7, @ShawnNotFound and @g4lb.
+
+- Fixed issues in hexadecimal floating-point formatting:
+
+  - zero being formatted as `0x0p-1022` instead of `0x0p+0`
+    (https://github.com/fmtlib/fmt/pull/4878)
+  - zero padding being placed before the sign and the `0x` prefix
+    (https://github.com/fmtlib/fmt/issues/4971,
+    https://github.com/fmtlib/fmt/pull/4972)
+  - ties being rounded up instead of to even like in `printf`
+    (https://github.com/fmtlib/fmt/pull/5002)
+  - the locale decimal point being ignored with the `L` specifier
+    (https://github.com/fmtlib/fmt/pull/4992)
+  - x87 `long double` subnormals being printed 8 times too large. x87
+    `long double` values are now normalized to a leading `1` like other types,
+    e.g. `0x1.ffffffffffep+0` instead of `0xf.ffffffffffp-3`
+
+  Thanks @hexonal, @phprus, @emincan2000 and @INo-xious.
+
+- Fixed zero padding of localized integers, e.g. `{:08L}` of `-12` now gives
+  `-0000012` instead of `00000-12` (https://github.com/fmtlib/fmt/pull/4994).
+  Thanks @vera-rubin.
+
+- Fixed issues in format string compilation (`FMT_COMPILE`):
+
+  - compilation errors for user-defined types formatted via `format_as`
+    (https://github.com/fmtlib/fmt/issues/4794,
+    https://github.com/fmtlib/fmt/pull/4836)
+  - formatting of ranges, tuples and maps into iterators other than
+    `fmt::appender` (https://github.com/fmtlib/fmt/issues/4949,
+    https://github.com/fmtlib/fmt/pull/4974,
+    https://github.com/fmtlib/fmt/pull/5059)
+  - output position when formatting `std::variant`, `std::expected` and styled
+    arguments into a pointer (https://github.com/fmtlib/fmt/pull/4968,
+    https://github.com/fmtlib/fmt/pull/5073)
+  - a crash when formatting a null C string
+    (https://github.com/fmtlib/fmt/pull/5088)
+  - `fmt::formatted_size` and `fmt::format_to_n` with wide format strings
+    (https://github.com/fmtlib/fmt/pull/5077)
+  - named arguments being dropped when passed as `const` references
+    (https://github.com/fmtlib/fmt/issues/4866)
+  - unmatched `}` and switching from manual to automatic argument indexing not
+    being rejected (https://github.com/fmtlib/fmt/pull/5062,
+    https://github.com/fmtlib/fmt/pull/5074)
+
+  Thanks @upadhyay74aman, @mayankjaiswal12, @NotAFlightRisk, @fhgffy, @yxshee,
+  @ethanstoner, @yss25 and @ahengLLL.
+
+- Fixed issues in `fmt::printf` to match C `printf`:
+
+  - a zero value with a zero precision producing `0` instead of nothing
+    (https://github.com/fmtlib/fmt/pull/4942)
+  - the `+` and space flags being applied to unsigned conversions
+    (https://github.com/fmtlib/fmt/pull/4977)
+  - string width and precision being applied in display width instead of code
+    units (https://github.com/fmtlib/fmt/pull/5065)
+  - null pointer arithmetic for `%s` with a precision; a null string is now
+    printed as `(null)` truncated to the precision and a null pointer as
+    `0x0`, consistent with `fmt::format`
+    (https://github.com/fmtlib/fmt/pull/5001)
+  - overflowing precisions and argument indices not being rejected
+    (https://github.com/fmtlib/fmt/pull/5021,
+    https://github.com/fmtlib/fmt/pull/5055)
+  - the output size being truncated to `int` in `fmt::vfprintf` and
+    `fmt_vformat` (https://github.com/fmtlib/fmt/pull/4987)
+
+  Thanks @sachhg, @fhgffy, @yss25, @aizu-m and @astunm.
+
+- Fixed issues in formatters of standard library types:
+
+  - compilation errors when formatting `std::variant`, `std::monostate` and
+    `std::expected` into wide strings
+    (https://github.com/fmtlib/fmt/pull/4991)
+  - the `g` specifier being ignored when formatting `std::filesystem::path`
+    into wide strings (https://github.com/fmtlib/fmt/pull/4999)
+  - missing debug formatting of nested values in `std::variant` and
+    `std::expected` (https://github.com/fmtlib/fmt/pull/5063)
+  - compilation errors in `std::exception_ptr` and nested exception formatters
+    with exceptions disabled (https://github.com/fmtlib/fmt/pull/4904)
+
+  Thanks @INo-xious, @NgoQuocViet2001, @yss25 and @cjacek.
+
+- Fixed padding of debug-formatted strings and characters and escaping of
+  strings in range formatters with `range_format::debug_string`
+  (https://github.com/fmtlib/fmt/issues/4901,
+  https://github.com/fmtlib/fmt/pull/4902,
+  https://github.com/fmtlib/fmt/pull/4936).
+  Thanks @Satyakam-Mishra and @cuishuang.
+
+- Fixed formatting of tuple-like types with `format_as` when `fmt/ranges.h` is
+  included (https://github.com/fmtlib/fmt/issues/4944).
+
+- Fixed dynamic width and precision in `fmt::nested_formatter`
+  (https://github.com/fmtlib/fmt/issues/3860).
+
+- Fixed the argument count in `fmt::dynamic_format_arg_store` with named
+  arguments (https://github.com/fmtlib/fmt/pull/4933). Thanks @IfkumRfnl.
+
+- Fixed an ambiguity caused by `to_string_view` being found via
+  argument-dependent lookup (https://github.com/fmtlib/fmt/pull/4938).
+  Thanks @tiagomacarios.
+
+- Made `fmt::string_view` constructible from a C string in `constexpr` context
+  in C++14 and C++17 (https://github.com/fmtlib/fmt/issues/5039,
+  https://github.com/fmtlib/fmt/pull/5041). Thanks @Yberion.
+
+- Fixed a hang and assertion failure when printing to a pipe whose read end is
+  closed (https://github.com/fmtlib/fmt/issues/4797,
+  https://github.com/fmtlib/fmt/issues/5072).
+
+- Fixed memory safety issues in file and buffer handling:
+
+  - a use-after-free in `fmt::basic_memory_buffer` move assignment with
+    non-propagating unequal allocators
+  - a heap overflow in `fmt::ostream` with `fmt::buffer_size = 0`
+    (https://github.com/fmtlib/fmt/pull/5011)
+  - a heap overflow when printing to a `FILE` that has been read from on macOS
+    (https://github.com/fmtlib/fmt/pull/5024)
+  - `FILE` buffer corruption when printing to a stream that is not open for
+    writing with glibc
+  - an out-of-bounds read in digit grouping with an empty grouping
+    (https://github.com/fmtlib/fmt/pull/5020)
+  - null pointers being passed to `memcmp` in empty string comparisons
+    (https://github.com/fmtlib/fmt/pull/5014)
+
+  Thanks @aizu-m and @tjgolubi.
+
+- Made `fmt::ostream` retry short writes instead of losing data and report
+  write errors in the destructor instead of terminating.
+
+- Fixed formatting of out-of-range integers with the `c` presentation type,
+  which previously mangled negative values and silently truncated out-of-range
+  ones (https://github.com/fmtlib/fmt/issues/4839).
+
+- Fixed a compilation error on 32-bit x86 caused by a missing bitwise-not
+  operator in the fallback `uint128` and undefined behavior when shifting it
+  by zero (https://github.com/fmtlib/fmt/issues/4811,
+  https://github.com/fmtlib/fmt/pull/4813). Thanks @Vcode2407.
+
+- Fixed a false positive in `fmt::is_contiguous` by explicitly checking for
+  `operator[]` on the container itself
   (https://github.com/fmtlib/fmt/pull/4825). Thanks @tearfur.
 
-- Generated the build-tree CMake export set regardless of `FMT_INSTALL`,
-  so projects consuming {fmt} via `add_subdirectory` or `FetchContent` can
-  export their own `fmt::*`-dependent targets
+- Added support for `fmt::wformat_string` to `fmt::formatted_size`
+  (https://github.com/fmtlib/fmt/issues/5013,
+  https://github.com/fmtlib/fmt/pull/5016). Thanks @Tyagiquamar.
+
+- Generated the build-tree CMake export set regardless of `FMT_INSTALL`, so
+  projects consuming {fmt} via `add_subdirectory` or `FetchContent` can export
+  their own `fmt::*`-dependent targets
   (https://github.com/fmtlib/fmt/issues/4806,
-  https://github.com/fmtlib/fmt/pull/4850). Thanks @Krzmbrzl and @hexonal.
+  https://github.com/fmtlib/fmt/pull/4850). Thanks @hexonal.
 
-- Made the `fmt-c` library respect `BUILD_SHARED_LIBS` like the main
-  {fmt} library (https://github.com/fmtlib/fmt/pull/4812). Thanks @jengelh.
+- Made the `fmt-c` library respect `BUILD_SHARED_LIBS` like the main {fmt}
+  library (https://github.com/fmtlib/fmt/pull/4812). Thanks @jengelh.
 
-- Skipped `VERSION`/`SOVERSION`/`DEBUG_POSTFIX` on the header-only
-  `INTERFACE` target (https://github.com/fmtlib/fmt/pull/4830).
-  Thanks @soumik15630m.
+- Added a pkg-config file for the `fmt-c` library
+  (https://github.com/fmtlib/fmt/pull/4887). Thanks @Ferdi265.
 
-- Suppressed the MSVC C4702 (unreachable code) warning
-  (https://github.com/fmtlib/fmt/pull/4822). Thanks @torsten48.
+- Skipped `VERSION`/`SOVERSION`/`DEBUG_POSTFIX` on the header-only `INTERFACE`
+  target, fixing the build with CMake 3.15
+  (https://github.com/fmtlib/fmt/issues/4818,
+  https://github.com/fmtlib/fmt/pull/4830). Thanks @soumik15630m.
 
-- Documented that the hexfloat `a`/`A` presentation types always emit the
-  `0x` prefix (https://github.com/fmtlib/fmt/pull/4862). Thanks @ny000815.
+- Made CMake write `run-msbuild.bat` to the binary directory so that it
+  doesn't modify the source tree (https://github.com/fmtlib/fmt/pull/4875).
+  Thanks @illusionyy.
 
-- Fixed a minor formatting issue in the documentation
-  (https://github.com/fmtlib/fmt/pull/4826). Thanks @brooklynwidz.
+- Fixed compilation with nvcc in C++17 mode when formatting via
+  `std::back_insert_iterator`, a regression in 12.2.0
+  (https://github.com/fmtlib/fmt/issues/5046,
+  https://github.com/fmtlib/fmt/pull/5049). Thanks @Tyagiquamar.
+
+- Fixed the build for ARM64EC (https://github.com/fmtlib/fmt/issues/5068).
+
+- Fixed the optimization pragma being applied in optimized builds with EDG
+  (https://github.com/fmtlib/fmt/pull/4980). Thanks @ilazaric.
+
+- Fixed compiler and clang-tidy warnings and stopped diagnostic suppressions
+  from leaking into user code (https://github.com/fmtlib/fmt/issues/4810,
+  https://github.com/fmtlib/fmt/pull/4822,
+  https://github.com/fmtlib/fmt/issues/4930,
+  https://github.com/fmtlib/fmt/pull/4932,
+  https://github.com/fmtlib/fmt/pull/4876,
+  https://github.com/fmtlib/fmt/pull/4952,
+  https://github.com/fmtlib/fmt/pull/4948,
+  https://github.com/fmtlib/fmt/issues/4871,
+  https://github.com/fmtlib/fmt/pull/4877).
+  Thanks @torsten48, @Zhao0335, @viordash, @ilazaric, @yqtian-se and
+  @aouxwoux.
+
+- Documented that the hexfloat `a`/`A` presentation types always emit the `0x`
+  prefix (https://github.com/fmtlib/fmt/issues/4657,
+  https://github.com/fmtlib/fmt/pull/4862). Thanks @ny000815.
+
+- Improved documentation, including a dark mode, a note on the interaction of
+  `format_as` with other formatters, an updated type erasure example, openSUSE
+  installation instructions, removal of the unsupported `0` chrono padding
+  modifier, a corrected description of debug escaping, a streamlined README
+  and various smaller fixes (https://github.com/fmtlib/fmt/pull/4826,
+  https://github.com/fmtlib/fmt/issues/4852,
+  https://github.com/fmtlib/fmt/pull/4857,
+  https://github.com/fmtlib/fmt/pull/4906,
+  https://github.com/fmtlib/fmt/issues/4913,
+  https://github.com/fmtlib/fmt/pull/4914,
+  https://github.com/fmtlib/fmt/pull/4916,
+  https://github.com/fmtlib/fmt/pull/4917,
+  https://github.com/fmtlib/fmt/pull/4931,
+  https://github.com/fmtlib/fmt/pull/5025,
+  https://github.com/fmtlib/fmt/pull/5026,
+  https://github.com/fmtlib/fmt/pull/5054,
+  https://github.com/fmtlib/fmt/issues/5080,
+  https://github.com/fmtlib/fmt/pull/5081).
+  Thanks @brooklynwidz, @rimathia, @LJX1021403, @ilike314272, @kooler,
+  @dylanpulver, @solbjorn, @farisbasha, @NotAFlightRisk, @Avinesh and
+  @rafixbo.
+
+- Made various code, build and test improvements
+  (https://github.com/fmtlib/fmt/issues/4858,
+  https://github.com/fmtlib/fmt/pull/4863,
+  https://github.com/fmtlib/fmt/pull/4893,
+  https://github.com/fmtlib/fmt/pull/4919,
+  https://github.com/fmtlib/fmt/pull/4939,
+  https://github.com/fmtlib/fmt/pull/4969,
+  https://github.com/fmtlib/fmt/issues/5031,
+  https://github.com/fmtlib/fmt/pull/5032).
+  Thanks @hexonal, @TheNonConformist, @ethanstoner, @tiagomacarios,
+  @mishmish-dev and @BillWGong.
 
 # 12.2.1 - 2026-11-07
 
