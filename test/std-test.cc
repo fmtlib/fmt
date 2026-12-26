@@ -197,6 +197,34 @@ TEST(std_test, expected) {
                         std::expected<int, decltype(values)>{
                             std::unexpected<decltype(values)>{values}}),
             "unexpected([\"a\\nb\"])");
+
+  char str[] = "a\nb";
+  EXPECT_EQ(fmt::format("{}", std::expected<const char*, int>{str}),
+            "expected(\"a\\nb\")");
+  EXPECT_EQ(fmt::format("{}", std::expected<char*, int>{str}),
+            "expected(\"a\\nb\")");
+  EXPECT_EQ(fmt::format("{}", std::unexpected<const char*>{str}),
+            "unexpected(\"a\\nb\")");
+  const char* null_cstr = nullptr;
+  char* null_mut_cstr = nullptr;
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{}", std::expected<const char*, int>{null_cstr}),
+      fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{}", std::expected<char*, int>{null_mut_cstr}),
+      fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG(
+      (void)fmt::format(
+          "{}", std::expected<int, const char*>{std::unexpected{null_cstr}}),
+      fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG(
+      (void)fmt::format(
+          "{}", std::expected<int, char*>{std::unexpected{null_mut_cstr}}),
+      fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::format("{}", std::unexpected{null_cstr}),
+                   fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::format("{}", std::unexpected{null_mut_cstr}),
+                   fmt::format_error, "string pointer is null");
 #endif
 }
 
@@ -327,6 +355,25 @@ TEST(std_test, variant) {
   auto tuple = std::make_tuple(std::string("a\tb"), 'c');
   EXPECT_EQ(fmt::format("{}", std::variant<decltype(tuple)>{tuple}),
             "variant((\"a\\tb\", 'c'))");
+
+  char str[] = "a\nb";
+  EXPECT_EQ(fmt::format("{}", std::variant<const char*, int>{str}),
+            "variant(\"a\\nb\")");
+  EXPECT_EQ(fmt::format("{}", std::variant<char*, int>{str}),
+            "variant(\"a\\nb\")");
+  EXPECT_EQ(fmt::format("{}", std::variant<fmt::string_view, int>{}),
+            "variant(\"\")");
+  const void* null_ptr = nullptr;
+  EXPECT_EQ(fmt::format("{}", std::variant<const void*, int>{null_ptr}),
+            "variant(0x0)");
+  const char* null_cstr = nullptr;
+  char* null_mut_cstr = nullptr;
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{}", std::variant<const char*, int>{null_cstr}),
+      fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{}", std::variant<char*, int>{null_mut_cstr}),
+      fmt::format_error, "string pointer is null");
 #endif
 }
 

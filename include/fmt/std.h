@@ -138,8 +138,12 @@ void write_escaped_path(basic_memory_buffer<Char>& quoted,
 template <typename Char, typename OutputIt, typename T, typename FormatContext>
 FMT_CONSTEXPR auto write_escaped_alternative(OutputIt out, const T& v,
                                              FormatContext& ctx) -> OutputIt {
-  if constexpr (has_to_string_view<T>::value)
+  if constexpr (has_to_string_view<T>::value) {
+    if constexpr (std::is_pointer_v<T>) {
+      if (!v) report_error("string pointer is null");
+    }
     return write_escaped_string<Char>(out, detail::to_string_view(v));
+  }
   if constexpr (std::is_same_v<T, Char>) return write_escaped_char(out, v);
 
   formatter<std::remove_cv_t<T>, Char> underlying;
