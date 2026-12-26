@@ -406,6 +406,26 @@ TEST(compile_test, to_string_and_formatter) {
   fmt::format(FMT_COMPILE("{}"), to_stringable());
 }
 
+struct string_view_convertible {
+  operator fmt::string_view() const { return "raw"; }
+};
+
+FMT_BEGIN_NAMESPACE
+template <> struct formatter<string_view_convertible> : formatter<int> {
+  template <typename FormatContext>
+  auto format(string_view_convertible, FormatContext& ctx) const
+      -> decltype(ctx.out()) {
+    return formatter<int>::format(42, ctx);
+  }
+};
+FMT_END_NAMESPACE
+
+TEST(compile_test, string_view_conversion_and_formatter) {
+  auto value = string_view_convertible();
+  EXPECT_EQ("[42]", fmt::format(FMT_COMPILE("[{}]"), value));
+  EXPECT_EQ(2u, fmt::formatted_size(FMT_COMPILE("{}"), value));
+}
+
 struct std_context_test {};
 
 FMT_BEGIN_NAMESPACE
