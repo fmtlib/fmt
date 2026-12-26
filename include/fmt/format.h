@@ -3470,7 +3470,7 @@ FMT_CONSTEXPR20 auto write_significand(OutputIt out, T significand,
   FMT_INDETERMINATE auto buffer = basic_memory_buffer<Char>();
   write_significand(basic_appender<Char>(buffer), significand, significand_size,
                     integral_size, decimal_point);
-  grouping.apply(
+  out = grouping.apply(
       out, basic_string_view<Char>(buffer.data(), to_unsigned(integral_size)));
   return detail::copy_noinline<Char>(buffer.data() + integral_size,
                                      buffer.end(), out);
