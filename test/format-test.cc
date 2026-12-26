@@ -2243,6 +2243,12 @@ TEST(format_test, bytes) {
   auto s = fmt::format("{:10}", fmt::bytes("ёжик"));
   EXPECT_EQ("ёжик  ", s);
   EXPECT_EQ(10, s.size());
+  EXPECT_EQ("ё", fmt::format("{:.2}", fmt::bytes("ёжик")));
+  EXPECT_EQ("he", fmt::format("{:.2}", fmt::bytes("hello")));
+  EXPECT_EQ("", fmt::format("{:.0}", fmt::bytes("hello")));
+  EXPECT_EQ("hi", fmt::format("{:.10}", fmt::bytes("hi")));
+  EXPECT_EQ("   hel", fmt::format("{:>6.3}", fmt::bytes("hello")));
+  EXPECT_EQ("hel", fmt::format("{:.{}}", fmt::bytes("hello"), 3));
 }
 
 TEST(format_test, group_digits_view) {

@@ -4451,7 +4451,12 @@ template <> struct formatter<bytes> {
   auto format(bytes b, FormatContext& ctx) const -> decltype(ctx.out()) {
     auto specs = specs_;
     detail::handle_dynamic_specs(specs, ctx);
-    return detail::write_bytes<char>(ctx.out(), b.data, specs);
+    auto data = b.data;
+    if (specs.precision >= 0 &&
+        detail::to_unsigned(specs.precision) < data.size()) {
+      data = string_view(data.data(), detail::to_unsigned(specs.precision));
+    }
+    return detail::write_bytes<char>(ctx.out(), data, specs);
   }
 };
 
