@@ -640,3 +640,8 @@ TEST(printf_test, trailing_percent_non_nul_terminated) {
   auto p = std::unique_ptr<char>(new char('%'));
   EXPECT_THROW(fmt::sprintf(fmt::string_view(p.get(), 1)), format_error);
 }
+
+TEST(printf_test, non_ascii_type_specifier) {
+  // U+0164 has low byte 0x64 ('d').
+  EXPECT_THROW(fmt::sprintf(L"%\u0164", 42), format_error);
+}

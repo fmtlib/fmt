@@ -522,7 +522,7 @@ void vprintf(buffer<Char>& buf, basic_string_view<Char> format,
 
     // Parse type.
     if (it == end) report_error("invalid format string");
-    char type = static_cast<char>(*it++);
+    char type = to_ascii(*it++);
     if (is_integral_type(arg.type())) {
       // The '+' and space flags only apply to signed conversions.
       if (type == 'u' || type == 'o' || type == 'x' || type == 'X')
