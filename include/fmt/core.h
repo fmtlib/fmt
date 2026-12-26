@@ -1341,14 +1341,20 @@ template <typename Char>
 FMT_CONSTEXPR auto parse_nonnegative_int(const Char*& begin, const Char* end,
                                          int error_value) noexcept -> int {
   FMT_ASSERT(begin != end && '0' <= *begin && *begin <= '9', "");
-  unsigned value = 0, prev = 0;
   auto p = begin;
+  while (p != end && *p == '0') ++p;
+  if (p == end || *p < '0' || *p > '9') {
+    begin = p;
+    return 0;
+  }
+  auto start = p;
+  unsigned value = 0, prev = 0;
   do {
     prev = value;
     value = value * 10 + unsigned(*p - '0');
     ++p;
   } while (p != end && '0' <= *p && *p <= '9');
-  auto num_digits = p - begin;
+  auto num_digits = p - start;
   begin = p;
   int digits10 = int(sizeof(int) * CHAR_BIT * 3 / 10);
   if (num_digits <= digits10) return int(value);

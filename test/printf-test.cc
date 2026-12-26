@@ -398,6 +398,9 @@ TEST(printf_test, positional_width_and_precision) {
   EXPECT_EQ("  00042", test_sprintf("%3$*1$.*2$x", 7, 5, 0x42));
   EXPECT_EQ("100.4400000",
             test_sprintf("%6$-*5$.*4$f%3$s%2$s%1$s", "", "", "", 7, 4, 100.44));
+  EXPECT_EQ("00001", test_sprintf("%00000000005d", 1));
+  EXPECT_EQ("1", test_sprintf("%00000000000d", 1));
+  EXPECT_EQ("1.50", test_sprintf("%.00000000002f", 1.5));
 }
 
 template <typename T> struct make_signed {

@@ -1213,6 +1213,8 @@ TEST(format_test, precision) {
   EXPECT_EQ(fmt::format("{:.2}", 1.234e56), "1.2e+56");
   EXPECT_EQ(fmt::format("{0:.3}", 1.1), "1.1");
   EXPECT_EQ(fmt::format("{:.0e}", 1.0L), "1e+00");
+  EXPECT_EQ(fmt::format("{:.00000000002f}", 1.5), "1.50");
+  EXPECT_EQ(fmt::format("{:.00000000000f}", 1.5), "2");
   EXPECT_EQ(fmt::format("{:9.1e}", 0.0), "  0.0e+00");
   EXPECT_EQ(fmt::format("{:.7f}", 0.0000000000000071054273576010018587L),
             "0.0000000");
