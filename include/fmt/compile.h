@@ -175,8 +175,7 @@ template <typename Char, typename V, int N> struct field {
   template <typename OutputIt, typename... T>
   constexpr auto format(OutputIt out, const T&... args) const -> OutputIt {
     const V& arg = get_arg_checked<V, N>(args...);
-    if constexpr (std::is_convertible<V, basic_string_view<Char>>::value &&
-                  !std::is_same<V, nullptr_t>::value) {
+    if constexpr (has_to_string_view<V>::value) {
       if constexpr (std::is_pointer<V>::value) {
         if (!arg) report_error("string pointer is null");
       }
