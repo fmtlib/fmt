@@ -265,6 +265,10 @@ struct uint128 {
       -> uint128 {
     return {lhs.hi | rhs.hi, lhs.lo | rhs.lo};
   }
+  friend constexpr auto operator^(uint128 lhs, uint128 rhs) noexcept
+      -> uint128 {
+    return {lhs.hi ^ rhs.hi, lhs.lo ^ rhs.lo};
+  }
   friend constexpr auto operator+(uint128 lhs, uint128 rhs) noexcept
       -> uint128 {
     return {lhs.hi + rhs.hi + (lhs.lo + rhs.lo < lhs.lo), lhs.lo + rhs.lo};

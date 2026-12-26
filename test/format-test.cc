@@ -93,6 +93,11 @@ TEST(uint128_test, bitwise_not) {
   EXPECT_EQ(n, uint128(0xedcba9876543210f, 0xf0123456789abcde));
 }
 
+TEST(uint128_test, bitwise_xor) {
+  constexpr auto n = uint128(0xf0, 0x55) ^ uint128(0xcc, 0x0f);
+  EXPECT_EQ(n, uint128(0x3c, 0x5a));
+}
+
 TEST(uint128_test, plus_assign) {
   auto n = uint128(32);
   n += uint128(10);
