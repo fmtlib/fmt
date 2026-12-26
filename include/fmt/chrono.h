@@ -2162,6 +2162,46 @@ template <typename Char> struct formatter<std::tm, Char> {
         ctx.out(), basic_string_view<Char>(buf.data(), buf.size()), specs);
   }
 
+  template <typename Duration, typename FormatContext>
+  auto do_format_time_point(Duration time_since_epoch, FormatContext& ctx,
+                            bool set_utc) const -> decltype(ctx.out()) {
+    using period = typename Duration::period;
+    if FMT_CONSTEXPR20 (period::den == 1 &&
+                        !std::is_floating_point<
+                            typename Duration::rep>::value) {
+      std::tm tm = gmtime(sys_time<Duration>(time_since_epoch));
+      if (set_utc) detail::set_tm_zone(tm, detail::utc());
+      return format(tm, ctx);
+    }
+    auto secs = detail::duration_cast<std::chrono::seconds>(time_since_epoch);
+    // duration_cast truncates towards zero, so the remainder is negative
+    // before the epoch. Compute it before flooring the seconds because
+    // converting floored seconds back overflows at the limits, e.g.
+    // nanoseconds(INT64_MIN). Keep it in the common duration type as well
+    // since Duration may be too narrow, e.g. duration<int16_t, std::micro>.
+    auto subsecs = time_since_epoch - secs;
+    if (detail::is_negative(subsecs.count())) {
+      subsecs += std::chrono::seconds(1);
+      // Adding 1s to a tiny negative float can round up to 1s; keep the
+      // unfloored second with zero subseconds in that case.
+      if (subsecs < std::chrono::seconds(1)) {
+        if (secs == (std::chrono::seconds::min)())
+          FMT_THROW(format_error("time_t value out of range"));
+        secs -= std::chrono::seconds(1);
+      } else {
+        subsecs = decltype(subsecs)();
+      }
+    } else if (subsecs == decltype(subsecs)()) {
+      // Avoid -0.0 in floating-point subseconds.
+      subsecs = decltype(subsecs)();
+    }
+    // Use gmtime to prevent time zone conversion since local_time has an
+    // unspecified time zone and sys_time is always in UTC.
+    std::tm tm = gmtime(sys_time<std::chrono::seconds>(secs));
+    if (set_utc) detail::set_tm_zone(tm, detail::utc());
+    return do_format(tm, ctx, &subsecs);
+  }
+
  public:
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
     using field = detail::chrono_field;
@@ -2187,27 +2227,7 @@ struct formatter<sys_time<Duration>, Char> : private formatter<std::tm, Char> {
   template <typename FormatContext>
   auto format(sys_time<Duration> val, FormatContext& ctx) const
       -> decltype(ctx.out()) {
-    std::tm tm = gmtime(val);
-    detail::set_tm_zone(tm, detail::utc());
-    using period = typename Duration::period;
-    if FMT_CONSTEXPR20 (period::num == 1 && period::den == 1 &&
-                        !std::is_floating_point<
-                            typename Duration::rep>::value) {
-      return formatter<std::tm, Char>::format(tm, ctx);
-    }
-    Duration epoch = val.time_since_epoch();
-    auto subsecs = epoch - detail::duration_cast<std::chrono::seconds>(epoch);
-    if (subsecs.count() < 0) {
-      auto second = std::chrono::seconds(1);
-      if (tm.tm_sec != 0) {
-        --tm.tm_sec;
-      } else {
-        tm = gmtime(val - second);
-        detail::set_tm_zone(tm, detail::utc());
-      }
-      subsecs += second;
-    }
-    return formatter<std::tm, Char>::do_format(tm, ctx, &subsecs);
+    return this->do_format_time_point(val.time_since_epoch(), ctx, true);
   }
 };
 
@@ -2232,27 +2252,7 @@ struct formatter<local_time<Duration>, Char>
   template <typename FormatContext>
   auto format(local_time<Duration> val, FormatContext& ctx) const
       -> decltype(ctx.out()) {
-    auto time_since_epoch = val.time_since_epoch();
-    auto secs = detail::duration_cast<std::chrono::seconds>(time_since_epoch);
-    // duration_cast truncates towards zero, so the remainder is negative
-    // before the epoch. Compute it before flooring the seconds because
-    // converting floored seconds back overflows at the limits, e.g.
-    // nanoseconds(INT64_MIN). Keep it in the common duration type as well
-    // since Duration may be too narrow, e.g. duration<int16_t, std::micro>.
-    auto subsecs = time_since_epoch - secs;
-    if (subsecs.count() < 0) {
-      secs -= std::chrono::seconds(1);
-      subsecs += std::chrono::seconds(1);
-    }
-    // Use gmtime to prevent time zone conversion since local_time has an
-    // unspecified time zone.
-    std::tm t = gmtime(secs.count());
-    using period = typename Duration::period;
-    if (period::num == 1 && period::den == 1 &&
-        !std::is_floating_point<typename Duration::rep>::value) {
-      return formatter<std::tm, Char>::format(t, ctx);
-    }
-    return formatter<std::tm, Char>::do_format(t, ctx, &subsecs);
+    return this->do_format_time_point(val.time_since_epoch(), ctx, false);
   }
 };
 

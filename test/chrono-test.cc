@@ -389,6 +389,61 @@ TEST(chrono_test, local_time_narrow_duration) {
             "1969-12-31 23:59:59.970000");
 }
 
+TEST(chrono_test, sys_time_floor_overflow) {
+  // A pre-epoch timestamp within 1s of INT64_MIN on a minute boundary
+  // (tm_sec == 0): stepping back by 1s in the input duration would overflow.
+  using tick = std::chrono::duration<int64_t, std::ratio<1, 40000000>>;
+  auto d = tick(-9223372036839999999LL);
+  try {
+    auto sys_str = fmt::format("{}", sys_time<tick>(d));
+    auto local_str = fmt::format("{}", fmt::local_time<tick>(d));
+    EXPECT_EQ(sys_str, local_str);
+    EXPECT_EQ(fmt::format("{:%S %Z}", sys_time<tick>(d)), "59.000000025 UTC");
+  } catch (const fmt::format_error&) {
+    // Platforms with a narrower gmtime range may reject the timestamp.
+  }
+
+  // Tiny negative floating-point subseconds that round up to 1s when added to
+  // 1s must not step back a whole second, and -0.0 must not print a sign.
+  using fdouble = std::chrono::duration<double>;
+  using ffloat = std::chrono::duration<float>;
+  using fdouble_ms = std::chrono::duration<double, std::milli>;
+  EXPECT_EQ(fmt::format("{}", sys_time<fdouble>(fdouble(-1e-20))),
+            "1970-01-01 00:00:00");
+  EXPECT_EQ(fmt::format("{}", fmt::local_time<fdouble>(fdouble(-1e-20))),
+            "1970-01-01 00:00:00");
+  EXPECT_EQ(fmt::format("{}", sys_time<ffloat>(ffloat(-1e-8f))),
+            "1970-01-01 00:00:00");
+  EXPECT_EQ(fmt::format("{}", fmt::local_time<ffloat>(ffloat(-1e-8f))),
+            "1970-01-01 00:00:00");
+  EXPECT_EQ(fmt::format("{}", sys_time<fdouble_ms>(fdouble_ms(-1e-20))),
+            "1970-01-01 00:00:00.000");
+  EXPECT_EQ(fmt::format("{}", sys_time<fdouble>(fdouble(-0.0))),
+            "1970-01-01 00:00:00");
+  EXPECT_EQ(fmt::format("{}", fmt::local_time<fdouble>(fdouble(-0.0))),
+            "1970-01-01 00:00:00");
+  EXPECT_EQ(fmt::format("{}", sys_time<fdouble_ms>(fdouble_ms(-0.0))),
+            "1970-01-01 00:00:00.000");
+
+  // Whole-second multiples and unsigned reps should format cleanly.
+  EXPECT_EQ(fmt::format("{:%F %T %Z}", sys_time<std::chrono::minutes>(
+                                           std::chrono::minutes(1))),
+            "1970-01-01 00:01:00 UTC");
+  EXPECT_EQ(fmt::format("{}", fmt::local_time<std::chrono::minutes>(
+                                  std::chrono::minutes(1))),
+            "1970-01-01 00:01:00");
+  using u64_ms = std::chrono::duration<uint64_t, std::milli>;
+  EXPECT_EQ(fmt::format("{}", sys_time<u64_ms>(u64_ms(1500))),
+            "1970-01-01 00:00:01.500");
+  EXPECT_EQ(fmt::format("{}", fmt::local_time<u64_ms>(u64_ms(1500))),
+            "1970-01-01 00:00:01.500");
+#ifndef _WIN32
+  using narrow = std::chrono::duration<int16_t, std::micro>;
+  EXPECT_EQ(fmt::format("{:%F %T %Z}", sys_time<narrow>(narrow(-30000))),
+            "1969-12-31 23:59:59.970000 UTC");
+#endif
+}
+
 template <typename T, FMT_ENABLE_IF(fmt::detail::has_tm_gmtoff<T>::value)>
 auto set_tm_gmtoff(T& time, long offset) -> bool {
   time.tm_gmtoff = offset;
