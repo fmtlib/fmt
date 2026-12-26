@@ -3671,26 +3671,32 @@ inline FMT_CONSTEXPR20 void adjust_precision(int& precision, int exp10) {
 }
 
 // Formats a finite floating-point number using the hexfloat format, without
-// the sign and the 0x prefix.
+// the sign and the 0x prefix, and returns the number of trailing fractional
+// zeros to emit before the exponent.
 template <typename Float>
-FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
-                                     buffer<char>& buf) {
+FMT_CONSTEXPR20 auto format_hexfloat(Float value, format_specs specs,
+                                     buffer<char>& buf) -> int {
   // float is passed as double to reduce the number of instantiations.
   static_assert(!std::is_same<Float, float>::value, "");
 
   using traits = zmij::detail::float_traits<Float>;
   if (traits::is_negative(traits::to_bits(value))) value = -value;
 
+  // Clamp precision to the exact hex digits to avoid a large intermediate
+  // buffer and integer overflow in write_hex.
+  constexpr int max_xdigits = (traits::num_sig_bits + 3) / 4;
+  int precision = min_of(specs.precision, max_xdigits);
+  int trailing_zeros = specs.precision - precision;
+
   // The leading digit, the point, the fraction, an exponent like p-16382 and
   // the point that alt may add.
-  int num_xdigits =
-      specs.precision >= 0 ? specs.precision : (traits::num_sig_bits + 3) / 4;
+  int num_xdigits = precision >= 0 ? precision : max_xdigits;
   size_t start = buf.size();
   buf.try_resize(start + to_unsigned(num_xdigits) + 10);
   char* p = buf.data() + start;
-  size_t size = specs.precision >= 0
+  size_t size = precision >= 0
                     ? zmij::detail::write_hex(p, buf.size() - start, value,
-                                              specs.precision, false)
+                                              precision, false)
                     : to_unsigned(zmij::detail::write_hex(p, value, false) - p);
   if (specs.alt() && p[1] != '.') {
     for (size_t i = size; i > 1; --i) p[i] = p[i - 1];
@@ -3703,20 +3709,27 @@ FMT_CONSTEXPR20 void format_hexfloat(Float value, format_specs specs,
     }
   }
   buf.try_resize(start + size);
+  return trailing_zeros;
 }
 
 template <typename Char, typename OutputIt>
 FMT_CONSTEXPR auto write_hexfloat(OutputIt out, string_view s,
-                                  const format_specs& specs, locale_ref loc)
-    -> OutputIt {
+                                  int trailing_zeros, const format_specs& specs,
+                                  locale_ref loc) -> OutputIt {
   Char point = FMT_USE_LOCALE && specs.localized()
                    ? detail::decimal_point<Char>(loc)
                    : Char('.');
-  return write_padded<Char, align::right>(
-      out, specs, s.size(), [=](OutputIt it) {
-        for (char c : s) *it++ = c == '.' ? point : static_cast<Char>(c);
-        return it;
-      });
+  size_t size = s.size() + to_unsigned(trailing_zeros);
+  return write_padded<Char, align::right>(out, specs, size, [=](OutputIt it) {
+    for (char c : s) {
+      if (trailing_zeros > 0 && (c == 'p' || c == 'P')) {
+        it = detail::fill_n(it, static_cast<size_t>(trailing_zeros),
+                            static_cast<Char>('0'));
+      }
+      *it++ = c == '.' ? point : static_cast<Char>(c);
+    }
+    return it;
+  });
 }
 
 // Formats value rounded to precision significant digits or, if fixed, to
@@ -3882,9 +3895,9 @@ FMT_CONSTEXPR20 auto write(OutputIt out, T value, format_specs specs,
       buffer.push_back('0');
       buffer.push_back(specs.upper() ? 'X' : 'x');
     }
-    format_hexfloat(convert_float(value), specs, buffer);
-    return write_hexfloat<Char>(out, {buffer.data(), buffer.size()}, specs,
-                                loc);
+    int trailing_zeros = format_hexfloat(convert_float(value), specs, buffer);
+    return write_hexfloat<Char>(out, {buffer.data(), buffer.size()},
+                                trailing_zeros, specs, loc);
   }
 
   if (specs.type() == presentation_type::exp) {

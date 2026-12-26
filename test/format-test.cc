@@ -1390,6 +1390,50 @@ TEST(format_test, zero_fixed_precision_uses_small_intermediate) {
   EXPECT_EQ("0.000000", fmt::string_view(output, sizeof(output)));
 }
 
+TEST(format_test, hexfloat_large_precision) {
+  auto specs = fmt::format_specs();
+  specs.set_type(fmt::presentation_type::hexfloat);
+  specs.precision = 10000;
+  auto buffer = fmt::memory_buffer();
+  int trailing_zeros = fmt::detail::format_hexfloat(1.5, specs, buffer);
+  EXPECT_EQ(trailing_zeros, 10000 - 13);
+  EXPECT_LE(buffer.size(), 32u);
+
+  char output[12] = {};
+  auto result = fmt::format_to_n(output, sizeof(output), "{:.10000a}", 1.5);
+  EXPECT_EQ(10007u, result.size);
+  EXPECT_EQ("0x1.80000000", fmt::string_view(output, sizeof(output)));
+
+  EXPECT_EQ(fmt::format("{:.20a}", 1.5), "0x1.80000000000000000000p+0");
+  EXPECT_EQ(fmt::format("{:.20A}", -1.5), "-0X1.80000000000000000000P+0");
+  EXPECT_EQ(fmt::format("{:.20a}", 0.0), "0x0.00000000000000000000p+0");
+  EXPECT_EQ(fmt::format("{:030.20a}", -1.5), "-0x001.80000000000000000000p+0");
+  EXPECT_EQ(fmt::format("{:>30.20a}", 1.5), "   0x1.80000000000000000000p+0");
+  EXPECT_EQ(fmt::format("{:.20a}", 1.5l), "0x1.80000000000000000000p+0");
+
+  // Verify precision > INT_MAX / 4 does not overflow or misround.
+  struct capture_iterator {
+    std::string* out;
+    size_t limit;
+    auto operator=(char c) -> capture_iterator& {
+      if (out->size() == limit) throw std::runtime_error("aborted");
+      out->push_back(c);
+      return *this;
+    }
+    auto operator*() -> capture_iterator& { return *this; }
+    auto operator++() -> capture_iterator& { return *this; }
+    auto operator++(int) -> capture_iterator { return *this; }
+  };
+  for (int precision :
+       {fmt::detail::max_value<int>() / 4 + 1, fmt::detail::max_value<int>()}) {
+    std::string prefix;
+    EXPECT_THROW_MSG(fmt::format_to(capture_iterator{&prefix, 16},
+                                    fmt::runtime("{:.{}a}"), 1.5, precision),
+                     std::runtime_error, "aborted");
+    EXPECT_EQ(prefix, "0x1.800000000000");
+  }
+}
+
 TEST(format_test, large_precision) {
   // Iterator used to abort the actual output.
   struct throwing_iterator {
@@ -1421,6 +1465,14 @@ TEST(format_test, large_precision) {
 
   EXPECT_THROW_MSG(fmt::format_to(it, fmt::runtime("{:#.{}e}"), 1.0,
                                   fmt::detail::max_value<int>() - 1),
+                   std::runtime_error, "aborted");
+
+  EXPECT_THROW_MSG(fmt::format_to(it, fmt::runtime("{:.{}a}"), 1.5,
+                                  fmt::detail::max_value<int>()),
+                   std::runtime_error, "aborted");
+
+  EXPECT_THROW_MSG(fmt::format_to(it, fmt::runtime("{:#.{}A}"), 0.0,
+                                  fmt::detail::max_value<int>()),
                    std::runtime_error, "aborted");
 
   EXPECT_THROW_MSG((void)fmt::format(fmt::runtime("{:.{}e}"), 42.0,
