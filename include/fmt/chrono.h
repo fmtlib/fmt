@@ -1451,7 +1451,7 @@ class tm_writer {
       write1(digit1);
     else
       out_ = detail::write_padding(out_, pad);
-    write2(yday % 100, pad);
+    write2(yday % 100, digit1 == 0 ? pad : pad_type::zero);
   }
 
   void on_day_of_month(numeric_system ns, pad_type pad) {

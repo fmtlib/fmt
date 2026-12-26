@@ -1053,6 +1053,10 @@ TEST(chrono_test, glibc_extensions) {
     EXPECT_EQ(fmt::format("{:%j}", t), "008");
     EXPECT_EQ(fmt::format("{:%_j}", t), "  8");
     EXPECT_EQ(fmt::format("{:%-j}", t), "8");
+
+    t.tm_yday = 100;
+    EXPECT_EQ(fmt::format("{:%_j}", t), "101");
+    EXPECT_EQ(fmt::format("{:%-j}", t), "101");
   }
 
   {
