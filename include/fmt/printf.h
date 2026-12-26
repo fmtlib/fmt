@@ -287,8 +287,15 @@ class printf_arg_formatter : public arg_formatter<Char> {
 
   void operator()(const Char* value) {
     if (this->specs.type() == presentation_type::pointer) return write(value);
-    (*this)(value ? basic_string_view<Char>(value)
-                  : string_literal<Char, '(', 'n', 'u', 'l', 'l', ')'>());
+    if (!value)
+      return (*this)(string_literal<Char, '(', 'n', 'u', 'l', 'l', ')'>());
+    if (this->specs.precision >= 0) {
+      auto max_len = static_cast<size_t>(this->specs.precision);
+      size_t len = 0;
+      while (len < max_len && value[len] != Char()) ++len;
+      return (*this)(basic_string_view<Char>(value, len));
+    }
+    (*this)(basic_string_view<Char>(value));
   }
 
   void operator()(basic_string_view<Char> value) {
@@ -468,16 +475,6 @@ void vprintf(buffer<Char>& buf, basic_string_view<Char> format,
     if (specs.precision >= 0 && is_integral_type(arg.type())) {
       // Ignore '0' for non-numeric types or if '-' present.
       specs.set_fill(' ');
-    }
-    if (specs.precision >= 0 && arg.type() == type::cstring_type) {
-      auto str = arg.visit(get_cstring<Char>());
-      if (str) {
-        auto str_end = str + specs.precision;
-        auto nul = std::find(str, str_end, Char());
-        auto sv = basic_string_view<Char>(
-            str, to_unsigned(nul != str_end ? nul - str : specs.precision));
-        arg = sv;
-      }
     }
     if (specs.fill_unit<Char>() == '0') {
       if (is_arithmetic_type(arg.type()) && specs.align() != align::left) {

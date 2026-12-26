@@ -334,6 +334,7 @@ TEST(printf_test, float_precision) {
 TEST(printf_test, string_precision) {
   char test[] = {'H', 'e', 'l', 'l', 'o'};
   EXPECT_EQ(fmt::sprintf("%.4s", test), "Hell");
+  EXPECT_EQ(fmt::sprintf("%.*s", fmt::detail::max_value<int>(), "hi"), "hi");
 
   // Width and precision count code units, not code points.
   const char* text = "\xc3\xa9";
@@ -575,8 +576,10 @@ TEST(printf_test, pointer) {
   EXPECT_PRINTF("       0x0", "%10p", p);
   const char* s = "test";
   EXPECT_PRINTF(fmt::format("{:p}", s), "%p", s);
+  EXPECT_EQ(fmt::format("{:p}", s), test_sprintf("%.3p", s));
   const char* null_str = nullptr;
   EXPECT_PRINTF("0x0", "%p", null_str);
+  EXPECT_EQ("0x0", test_sprintf("%.3p", null_str));
 }
 
 enum test_enum { answer = 42 };
