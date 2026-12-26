@@ -1078,6 +1078,18 @@ void write_fractional_seconds(OutputIt& out, Duration d, int precision = -1) {
   }
 }
 
+// Subtracts one unit in the last place from a positive decimal number in buf.
+inline void decrement_last_digit(memory_buffer& buf) {
+  for (size_t i = buf.size(); i-- > 0;) {
+    if (buf[i] == '.') continue;
+    if (buf[i] != '0') {
+      --buf[i];
+      return;
+    }
+    buf[i] = '9';
+  }
+}
+
 // Format subseconds which are given as a floating point type with an
 // appropriate number of digits. We cannot pass the Duration here, as we
 // explicitly need to pass the Rep value in the duration_formatter.
@@ -1105,6 +1117,10 @@ void write_floating_seconds(memory_buffer& buf, Duration duration,
                                static_cast<rep>(Duration::period::den),
                            static_cast<rep>(60)),
                  num_fractional_digits);
+
+  // Minutes may have already been written, so round down instead of up to 60.
+  if (buf.size() > 1 && buf[0] == '6' && buf[1] == '0')
+    decrement_last_digit(buf);
 }
 
 template <typename OutputIt, typename Char,
@@ -1483,6 +1499,8 @@ class tm_writer {
         if (std::is_floating_point<typename Duration::rep>::value) {
           FMT_INDETERMINATE auto buf = memory_buffer();
           write_floating_seconds(buf, *subsecs_);
+          // Seconds are already written, so round down instead of up to 1.
+          if (buf[0] == '1') decrement_last_digit(buf);
           if (buf.size() > 1) {
             // Remove the leading "0", write something like ".123".
             out_ = copy<Char>(buf.begin() + 1, buf.end(), out_);

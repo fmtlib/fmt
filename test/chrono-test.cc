@@ -903,6 +903,15 @@ TEST(chrono_test, cpp20_duration_subsecond_support) {
   // Check that floating point seconds with ratio<1,1> are printed.
   EXPECT_EQ(fmt::format("{:%S}", std::chrono::duration<double>(1.5)),
             "01.500000");
+  // Seconds that would round up to a full minute.
+  EXPECT_EQ(fmt::format("{:.2%T}", std::chrono::duration<double>(59.999)),
+            "00:00:59.99");
+  EXPECT_EQ(fmt::format("{:.0%T}", std::chrono::duration<double>(3599.5)),
+            "00:59:59");
+  EXPECT_EQ(fmt::format("{:%T}", std::chrono::duration<double>(59.9999999)),
+            "00:00:59.999999");
+  EXPECT_EQ(fmt::format("{:.2%T}", std::chrono::duration<double>(58.999)),
+            "00:00:59.00");
   EXPECT_EQ(fmt::format("{:%M:%S}", std::chrono::duration<double>(-61.25)),
             "-01:01.250000");
 }
@@ -971,6 +980,11 @@ TEST(chrono_test, timestamp_sub_seconds) {
   auto t5 = sys_time<std::chrono::duration<double>>(
       std::chrono::duration<double, std::ratio<1, 1>>(9));
   EXPECT_EQ(fmt::format("{:%S}", t5), "09");
+
+  // Subseconds that would round up to a full second.
+  EXPECT_EQ(fmt::format("{:%S}", sys_time<std::chrono::duration<double>>(
+                                     std::chrono::duration<double>(1.9999999))),
+            "01.999999");
 
   auto t6 = sys_time<std::chrono::milliseconds>(std::chrono::seconds(1) +
                                                 std::chrono::milliseconds(120));
