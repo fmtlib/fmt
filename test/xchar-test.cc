@@ -308,6 +308,17 @@ TEST(xchar_test, escape_string) {
   EXPECT_EQ(fmt::format(L"{}", vec{L"понедельник"}), L"[\"понедельник\"]");
 }
 
+TEST(xchar_test, unicode_string) {
+  EXPECT_EQ(fmt::format(u"{:>4}", u"\u4e2d"), u"  \u4e2d");
+  EXPECT_EQ(fmt::format(u"{:<5}", u"a\U0001f600"), u"a\U0001f600  ");
+  EXPECT_EQ(fmt::format(u"{:.1}", u"\U00010000x"), u"\U00010000");
+  EXPECT_EQ(fmt::format(u"{:?}", u"\U0001f600"), u"\"\U0001f600\"");
+  EXPECT_EQ(fmt::format(u"{:.3?}", u"\U0001f600"), u"\"\U0001f600");
+  const char16_t high[] = {0xd800, 0};
+  EXPECT_EQ(fmt::format(u"{:?}", high), u"\"\\ud800\"");
+  EXPECT_EQ(fmt::format(U"{:>4}", U"\u4e2d"), U"  \u4e2d");
+}
+
 TEST(xchar_test, to_wstring) { EXPECT_EQ(L"42", fmt::to_wstring(42)); }
 
 template <typename Char> struct numpunct : std::numpunct<Char> {
