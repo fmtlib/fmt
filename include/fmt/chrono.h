@@ -1007,6 +1007,17 @@ inline auto to_nonnegative_int(T value, Int upper) -> Int {
   return static_cast<Int>(value);
 }
 
+// Convert calendar fields to tm ones, throwing format_error if out of range.
+inline auto to_tm_wday(unsigned wday) -> int {
+  return to_nonnegative_int(wday, 6);
+}
+inline auto to_tm_mday(unsigned mday) -> int {
+  return to_nonnegative_int(static_cast<int>(mday) - 1, 30) + 1;
+}
+inline auto to_tm_mon(unsigned mon) -> int {
+  return to_nonnegative_int(static_cast<int>(mon) - 1, 11);
+}
+
 constexpr auto pow10(std::uint32_t n) -> long long {
   return n == 0 ? 1 : 10 * pow10(n - 1);
 }
@@ -1926,7 +1937,7 @@ struct formatter<weekday, Char> : private formatter<std::tm, Char> {
   template <typename FormatContext>
   auto format(weekday wd, FormatContext& ctx) const -> decltype(ctx.out()) {
     auto time = std::tm();
-    time.tm_wday = static_cast<int>(wd.c_encoding());
+    time.tm_wday = detail::to_tm_wday(wd.c_encoding());
     if (use_tm_formatter_) return formatter<std::tm, Char>::format(time, ctx);
     auto w = detail::tm_writer<decltype(ctx.out()), Char>(locale_ref(), false,
                                                           ctx.out(), time);
@@ -1950,7 +1961,7 @@ struct formatter<day, Char> : private formatter<std::tm, Char> {
   template <typename FormatContext>
   auto format(day d, FormatContext& ctx) const -> decltype(ctx.out()) {
     auto time = std::tm();
-    time.tm_mday = static_cast<int>(static_cast<unsigned>(d));
+    time.tm_mday = detail::to_tm_mday(static_cast<unsigned>(d));
     if (use_tm_formatter_) return formatter<std::tm, Char>::format(time, ctx);
     auto w = detail::tm_writer<decltype(ctx.out()), Char>(locale_ref(), false,
                                                           ctx.out(), time);
@@ -1974,7 +1985,7 @@ struct formatter<month, Char> : private formatter<std::tm, Char> {
   template <typename FormatContext>
   auto format(month m, FormatContext& ctx) const -> decltype(ctx.out()) {
     auto time = std::tm();
-    time.tm_mon = static_cast<int>(static_cast<unsigned>(m)) - 1;
+    time.tm_mon = detail::to_tm_mon(static_cast<unsigned>(m));
     if (use_tm_formatter_) return formatter<std::tm, Char>::format(time, ctx);
     auto w = detail::tm_writer<decltype(ctx.out()), Char>(locale_ref(), false,
                                                           ctx.out(), time);
@@ -2027,8 +2038,8 @@ struct formatter<year_month_day, Char> : private formatter<std::tm, Char> {
     auto m = static_cast<unsigned>(val.month());
     auto d = static_cast<unsigned>(val.day());
     time.tm_year = y - 1900;
-    time.tm_mon = static_cast<int>(m) - 1;
-    time.tm_mday = static_cast<int>(d);
+    time.tm_mon = detail::to_tm_mon(m);
+    time.tm_mday = detail::to_tm_mday(d);
     if (use_tm_formatter_) {
       // 1970-01-01 was a Thursday.
       auto days = detail::days_from_civil(y, m, d);
