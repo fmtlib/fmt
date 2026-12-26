@@ -651,6 +651,7 @@ TEST(chrono_test, locale) {
   EXPECT_TIME("%OI", make_hour(14), std::chrono::hours(14));
   EXPECT_TIME("%OM", make_minute(42), std::chrono::minutes(42));
   EXPECT_TIME("%OS", make_second(42), std::chrono::seconds(42));
+  EXPECT_TIME("%Oe", make_tm(), make_tm());
   auto time = make_tm();
   time.tm_hour = 3;
   time.tm_min = 25;
@@ -753,6 +754,11 @@ TEST(chrono_test, negative_durations) {
   EXPECT_EQ(fmt::format("{:%M:%S}", std::chrono::duration<double>(-1)),
             "-00:01");
   EXPECT_EQ(fmt::format("{:%q}", std::chrono::seconds(-12345)), "s");
+  EXPECT_EQ(fmt::format("{:%OH:%M}", std::chrono::hours(-5)), "-05:00");
+  EXPECT_EQ(fmt::format("{:%OI}", std::chrono::hours(-5)), "-05");
+  EXPECT_EQ(fmt::format("{:%OM}", std::chrono::minutes(-5)), "-05");
+  EXPECT_EQ(fmt::format("{:%r}", std::chrono::hours(-5)), "-05:00:00 AM");
+  EXPECT_EQ(fmt::format("{:%p %I}", std::chrono::hours(-5)), "AM -05");
   EXPECT_EQ(fmt::format("{:%S}",
                         std::chrono::duration<signed char, std::milli>(-127)),
             "-00.127");
@@ -789,10 +795,25 @@ TEST(chrono_test, floating_duration_sign) {
   EXPECT_EQ(fmt::format("{:%Q}", -inf), "-inf");
   EXPECT_EQ(fmt::format("{:%S}", -inf), "-inf");
   EXPECT_EQ(fmt::format("{:%R}", -inf), "-inf:inf");
+  EXPECT_EQ(fmt::format("{:%S}", std::chrono::duration<double>(-0.0)), "00");
+}
+
+TEST(chrono_test, large_durations) {
+  using int_days = std::chrono::duration<int, std::ratio<86400>>;
+  EXPECT_EQ(fmt::format("{:%j %H}", int_days(-50000)), "-50000 00");
+  // %Q doesn't require conversion to seconds.
+  auto max = std::chrono::hours::max();
+  EXPECT_EQ(fmt::format("{:%Q%q}", max), fmt::format("{}", max));
+  using seconds = std::chrono::duration<long long>;
+  EXPECT_EQ(fmt::format("{:%S}", seconds::min()), "-08");
 }
 
 TEST(chrono_test, unsigned_duration) {
   EXPECT_EQ(fmt::format("{}", std::chrono::duration<unsigned>(42)), "42s");
+}
+
+TEST(chrono_test, char_duration) {
+  EXPECT_EQ(fmt::format("{}", std::chrono::duration<char>(42)), "42s");
 }
 
 TEST(chrono_test, weekday) {
@@ -915,6 +936,10 @@ TEST(chrono_test, utc_clock) {
   auto t1_utc = std::chrono::utc_clock::from_sys(t1);
   EXPECT_EQ(fmt::format("{:%Y-%m-%d %H:%M:%S}", t1),
             fmt::format("{:%Y-%m-%d %H:%M:%S}", t1_utc));
+
+  using std::chrono::minutes;
+  EXPECT_EQ(fmt::format("{:%T}", fmt::utc_time<minutes>(minutes(3))),
+            "00:03:00");
 }
 #endif
 
@@ -994,6 +1019,17 @@ TEST(chrono_test, timestamp_sub_seconds) {
   EXPECT_EQ(fmt::format("{:%S}", epoch - d), "59.750");
   EXPECT_EQ(fmt::format("{:%S}", epoch), "00.000");
   EXPECT_EQ(fmt::format("{:%S}", epoch + d), "00.250");
+
+  using fsec = std::chrono::duration<double>;
+  EXPECT_EQ(fmt::format("{}", sys_time<fsec>(fsec(-1e-20))),
+            "1970-01-01 00:00:00");
+
+#ifndef _WIN32
+  // Flooring the minimum value to a second must not overflow.
+  using min_tick = std::chrono::duration<int64_t, std::ratio<1, 5000000074>>;
+  EXPECT_EQ(fmt::format("{:%F %R}", sys_time<min_tick>(min_tick::min())),
+            "1911-07-19 14:26");
+#endif
 }
 
 TEST(chrono_test, glibc_extensions) {
@@ -1053,6 +1089,8 @@ TEST(chrono_test, glibc_extensions) {
     EXPECT_EQ(fmt::format("{:%j}", t), "008");
     EXPECT_EQ(fmt::format("{:%_j}", t), "  8");
     EXPECT_EQ(fmt::format("{:%-j}", t), "8");
+    t.tm_yday = 104;
+    EXPECT_EQ(fmt::format("{:%_j %-j}", t), "105 105");
   }
 
   {

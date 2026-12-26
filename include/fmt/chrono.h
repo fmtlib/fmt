@@ -1041,7 +1041,9 @@ void write_fractional_seconds(OutputIt& out, Duration d, int precision = -1) {
                                 std::chrono::seconds::rep>::type,
       std::ratio<1, pow10(num_fractional_digits)>>;
 
-  const auto fractional = d - detail::duration_cast<std::chrono::seconds>(d);
+  const auto fractional =
+      d - detail::duration_cast<
+              std::chrono::duration<typename subsecond_precision::rep>>(d);
   const auto subseconds =
       std::chrono::treat_as_floating_point<
           typename subsecond_precision::rep>::value
@@ -1100,10 +1102,10 @@ void write_floating_seconds(memory_buffer& buf, Duration duration,
       num_fractional_digits = 6;
   }
 
+  auto seconds = detail::duration_cast<std::chrono::duration<rep>>(duration);
+  // Use fabs to remove the sign from negative zero.
   fmt::format_to(std::back_inserter(buf), FMT_STRING("{:.{}f}"),
-                 std::fmod(val * static_cast<rep>(Duration::period::num) /
-                               static_cast<rep>(Duration::period::den),
-                           static_cast<rep>(60)),
+                 std::fmod(std::fabs(seconds.count()), static_cast<rep>(60)),
                  num_fractional_digits);
 }
 
@@ -1446,18 +1448,18 @@ class tm_writer {
 
   void on_day_of_year(pad_type pad) {
     auto yday = tm_yday() + 1;
-    auto digit1 = yday / 100;
-    if (digit1 != 0)
-      write1(digit1);
-    else
-      out_ = detail::write_padding(out_, pad);
-    write2(yday % 100, pad);
+    if (yday >= 100) {
+      write1(yday / 100);
+      return write2(yday % 100);
+    }
+    out_ = detail::write_padding(out_, pad);
+    write2(yday, pad);
   }
 
   void on_day_of_month(numeric_system ns, pad_type pad) {
     if (is_classic_ || ns == numeric_system::standard)
       return write2(tm_mday(), pad);
-    format_localized('d', 'O');
+    format_localized(pad == pad_type::space ? 'e' : 'd', 'O');
   }
 
   void on_24_hour(numeric_system ns, pad_type pad) {
@@ -1560,31 +1562,10 @@ template <typename T> struct make_unsigned_or_unchanged<T, true> {
   using type = typename std::make_unsigned<T>::type;
 };
 
-template <typename Rep, typename Period,
-          FMT_ENABLE_IF(std::is_integral<Rep>::value)>
-inline auto get_milliseconds(std::chrono::duration<Rep, Period> d)
-    -> std::chrono::duration<Rep, std::milli> {
-  // This may overflow and/or the result may not fit in the target type.
-#if FMT_SAFE_DURATION_CAST
-  using common_seconds_type =
-      typename std::common_type<decltype(d), std::chrono::seconds>::type;
-  auto d_as_common = detail::duration_cast<common_seconds_type>(d);
-  auto d_as_whole_seconds =
-      detail::duration_cast<std::chrono::seconds>(d_as_common);
-  // This conversion should be nonproblematic.
-  auto diff = d_as_common - d_as_whole_seconds;
-  auto ms = detail::duration_cast<std::chrono::duration<Rep, std::milli>>(diff);
-  return ms;
-#else
-  auto s = detail::duration_cast<std::chrono::seconds>(d);
-  return detail::duration_cast<std::chrono::milliseconds>(d - s);
-#endif
-}
-
 template <typename Char, typename Rep, typename OutputIt,
           FMT_ENABLE_IF(std::is_integral<Rep>::value)>
 auto format_duration_value(OutputIt out, Rep val, int) -> OutputIt {
-  return write<Char>(out, val);
+  return write<Char>(out, +val);  // Promote char to int.
 }
 
 template <typename Char, typename Rep, typename OutputIt,
@@ -1630,18 +1611,16 @@ struct duration_formatter {
   using iterator = basic_appender<Char>;
   iterator out;
   // Integral reps are made unsigned so that negating the minimum value can't
-  // overflow, and at least as wide as int to leave headroom for the conversion
-  // to seconds.
+  // overflow, and at least 64-bit to leave headroom for the conversion to
+  // seconds.
   using abs_rep =
-      conditional_t<std::is_integral<Rep>::value && sizeof(Rep) < sizeof(int),
-                    unsigned, typename make_unsigned_or_unchanged<Rep>::type>;
+      conditional_t<std::is_integral<Rep>::value &&
+                        sizeof(Rep) < sizeof(ullong),
+                    ullong, typename make_unsigned_or_unchanged<Rep>::type>;
   abs_rep val;
   int precision;
   locale_ref locale;
   bool localized = false;
-  using seconds = std::chrono::duration<abs_rep>;
-  seconds s;
-  using milliseconds = std::chrono::duration<abs_rep, std::milli>;
   bool negative = false;
 
   using tm_writer_type = tm_writer<iterator, Char>;
@@ -1653,9 +1632,13 @@ struct duration_formatter {
       val = 0 - val;
       negative = true;
     }
+  }
 
-    s = detail::duration_cast<seconds>(
-        std::chrono::duration<abs_rep, Period>(val));
+  // Returns the total number of seconds. Throws on overflow.
+  auto seconds() const -> abs_rep {
+    return detail::duration_cast<std::chrono::duration<abs_rep>>(
+               std::chrono::duration<abs_rep, Period>(val))
+        .count();
   }
 
   // If val is NaN or infinite, writes it to out and returns true.
@@ -1670,16 +1653,16 @@ struct duration_formatter {
     return true;
   }
 
-  auto days() const -> abs_rep { return s.count() / 86400; }
-  auto hour() const -> abs_rep { return mod(s.count() / 3600, 24); }
+  auto days() const -> abs_rep { return seconds() / 86400; }
+  auto hour() const -> abs_rep { return mod(seconds() / 3600, 24); }
 
   auto hour12() const -> abs_rep {
-    auto hour = mod(s.count() / 3600, 12);
+    auto hour = mod(seconds() / 3600, 12);
     return hour < 1 ? 12 : hour;
   }
 
-  auto minute() const -> abs_rep { return mod(s.count() / 60, 60); }
-  auto second() const -> abs_rep { return mod(s.count(), 60); }
+  auto minute() const -> abs_rep { return mod(seconds() / 60, 60); }
+  auto second() const -> abs_rep { return mod(seconds(), 60); }
 
   auto time() const -> std::tm {
     auto time = std::tm();
@@ -1711,7 +1694,7 @@ struct duration_formatter {
 
   template <typename Callback, typename... Args>
   void format_tm(const tm& time, Callback cb, Args... args) {
-    if (isnan(val)) return write_nan();
+    write_sign();
     auto w = tm_writer_type(locale, localized, out, time);
     (w.*cb)(args...);
     out = w.out();
@@ -1830,7 +1813,11 @@ struct duration_formatter {
 
   void on_am_pm() {
     if (write_if_nonfinite()) return;
-    format_tm(time(), &tm_writer_type::on_am_pm);
+    // Don't use format_tm because AM/PM is written without a sign.
+    auto t = time();
+    auto w = tm_writer_type(locale, localized, out, t);
+    w.on_am_pm();
+    out = w.out();
   }
 
   void on_duration_value() {
@@ -2162,6 +2149,27 @@ template <typename Char> struct formatter<std::tm, Char> {
         ctx.out(), basic_string_view<Char>(buf.data(), buf.size()), specs);
   }
 
+  template <typename Duration, typename FormatContext>
+  auto format_since_epoch(Duration d, FormatContext& ctx) const
+      -> decltype(ctx.out()) {
+    // Round down to a second. Subseconds are in the common type because
+    // Duration may be too narrow, e.g. duration<int16_t, std::micro>.
+    auto secs = detail::duration_cast<std::chrono::seconds>(d);
+    auto subsecs = d - secs;
+    if (subsecs.count() < 0) {
+      const auto second = std::chrono::seconds(1);
+      subsecs += second;
+      // A tiny negative floating-point value rounds to a whole second.
+      if (subsecs < second)
+        secs -= second;
+      else
+        subsecs = subsecs.zero();
+    }
+    std::tm tm = gmtime(sys_time<std::chrono::seconds>(secs));
+    detail::set_tm_zone(tm, detail::utc());
+    return do_format(tm, ctx, &subsecs);
+  }
+
  public:
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
     using field = detail::chrono_field;
@@ -2187,38 +2195,20 @@ struct formatter<sys_time<Duration>, Char> : private formatter<std::tm, Char> {
   template <typename FormatContext>
   auto format(sys_time<Duration> val, FormatContext& ctx) const
       -> decltype(ctx.out()) {
-    std::tm tm = gmtime(val);
-    detail::set_tm_zone(tm, detail::utc());
-    using period = typename Duration::period;
-    if FMT_CONSTEXPR20 (period::num == 1 && period::den == 1 &&
-                        !std::is_floating_point<
-                            typename Duration::rep>::value) {
-      return formatter<std::tm, Char>::format(tm, ctx);
-    }
-    Duration epoch = val.time_since_epoch();
-    auto subsecs = epoch - detail::duration_cast<std::chrono::seconds>(epoch);
-    if (subsecs.count() < 0) {
-      auto second = std::chrono::seconds(1);
-      if (tm.tm_sec != 0) {
-        --tm.tm_sec;
-      } else {
-        tm = gmtime(val - second);
-        detail::set_tm_zone(tm, detail::utc());
-      }
-      subsecs += second;
-    }
-    return formatter<std::tm, Char>::do_format(tm, ctx, &subsecs);
+    return this->format_since_epoch(val.time_since_epoch(), ctx);
   }
 };
 
 template <typename Duration, typename Char>
 struct formatter<utc_time<Duration>, Char>
-    : formatter<sys_time<Duration>, Char> {
+    : formatter<sys_time<typename std::common_type<Duration,
+                                                   std::chrono::seconds>::type>,
+                Char> {
   template <typename FormatContext>
   auto format(utc_time<Duration> val, FormatContext& ctx) const
       -> decltype(ctx.out()) {
-    return formatter<sys_time<Duration>, Char>::format(
-        detail::utc_clock::to_sys(val), ctx);
+    auto time = detail::utc_clock::to_sys(val);
+    return formatter<decltype(time), Char>::format(time, ctx);
   }
 };
 
@@ -2232,27 +2222,7 @@ struct formatter<local_time<Duration>, Char>
   template <typename FormatContext>
   auto format(local_time<Duration> val, FormatContext& ctx) const
       -> decltype(ctx.out()) {
-    auto time_since_epoch = val.time_since_epoch();
-    auto secs = detail::duration_cast<std::chrono::seconds>(time_since_epoch);
-    // duration_cast truncates towards zero, so the remainder is negative
-    // before the epoch. Compute it before flooring the seconds because
-    // converting floored seconds back overflows at the limits, e.g.
-    // nanoseconds(INT64_MIN). Keep it in the common duration type as well
-    // since Duration may be too narrow, e.g. duration<int16_t, std::micro>.
-    auto subsecs = time_since_epoch - secs;
-    if (subsecs.count() < 0) {
-      secs -= std::chrono::seconds(1);
-      subsecs += std::chrono::seconds(1);
-    }
-    // Use gmtime to prevent time zone conversion since local_time has an
-    // unspecified time zone.
-    std::tm t = gmtime(secs.count());
-    using period = typename Duration::period;
-    if (period::num == 1 && period::den == 1 &&
-        !std::is_floating_point<typename Duration::rep>::value) {
-      return formatter<std::tm, Char>::format(t, ctx);
-    }
-    return formatter<std::tm, Char>::do_format(t, ctx, &subsecs);
+    return this->format_since_epoch(val.time_since_epoch(), ctx);
   }
 };
 
