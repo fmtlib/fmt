@@ -1196,6 +1196,29 @@ TEST(chrono_test, calendar_missing_fields) {
                    fmt::format_error, "no timezone");
 }
 
+TEST(chrono_test, calendar_out_of_range) {
+  const char* message = "chrono value is out of range";
+  EXPECT_THROW_MSG((void)fmt::format("{}", fmt::weekday(8)), fmt::format_error,
+                   message);
+  EXPECT_THROW_MSG((void)fmt::format("{}", fmt::day(0)), fmt::format_error,
+                   message);
+  EXPECT_THROW_MSG((void)fmt::format("{:%d}", fmt::day(32)), fmt::format_error,
+                   message);
+  EXPECT_THROW_MSG((void)fmt::format("{}", fmt::month(0)), fmt::format_error,
+                   message);
+  EXPECT_THROW_MSG((void)fmt::format("{:%m}", fmt::month(13)),
+                   fmt::format_error, message);
+  auto year = fmt::year(2024);
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{}",
+                        fmt::year_month_day(year, fmt::month(13), fmt::day(1))),
+      fmt::format_error, message);
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{:%j}",
+                        fmt::year_month_day(year, fmt::month(1), fmt::day(0))),
+      fmt::format_error, message);
+}
+
 TEST(chrono_test, year_month_day) {
   auto loc = get_locale("es_ES.UTF-8");
   std::locale::global(loc);
