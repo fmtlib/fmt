@@ -265,6 +265,10 @@ struct uint128 {
       -> uint128 {
     return {lhs.hi | rhs.hi, lhs.lo | rhs.lo};
   }
+  friend constexpr auto operator^(uint128 lhs, uint128 rhs) noexcept
+      -> uint128 {
+    return {lhs.hi ^ rhs.hi, lhs.lo ^ rhs.lo};
+  }
   friend constexpr auto operator+(uint128 lhs, uint128 rhs) noexcept
       -> uint128 {
     return {lhs.hi + rhs.hi + (lhs.lo + rhs.lo < lhs.lo), lhs.lo + rhs.lo};
@@ -482,6 +486,7 @@ inline auto byteswap(uint64_t x) noexcept -> uint64_t {
 }
 
 using fmt::detail::clz;
+using fmt::detail::to_int;
 
 using fmt::detail::uint128;
 using fmt::detail::uint128_t;
@@ -1177,7 +1182,7 @@ inline FMT_CONSTEXPR20 auto to_decimal_big(bigint num, int bin_exp,
     }
 
     p = write_digits(num, digits + digits_size);
-    num_digits = int(digits + digits_size - p);
+    num_digits = to_int(digits + digits_size - p);
     lead_exp = num_digits - 1 + base_exp;
 
     // Significant digits to keep: precision for %g. For %e/%f it counts
@@ -2426,7 +2431,7 @@ FMT_CONSTEXPR20 auto do_format_decimal(Char* out, UInt value, int size)
   while (value >= 100) {
     n -= 2;
     if (!is_constant_evaluated() && num_bits<UInt>() == 32) {
-      auto p = value * static_cast<uint64_t>((1ull << 39) / 100 + 1);
+      uint64_t p = value * ((1ull << 39) / 100 + 1);
       write2digits_i(out + n, p >> (39 - 7) & ((1 << 7) - 1));
       value = static_cast<UInt>(p >> 39) +
               (static_cast<UInt>(value >= (100u << 25)) << 25);
@@ -3157,7 +3162,7 @@ FMT_CONSTEXPR FMT_INLINE auto write_int(OutputIt out, write_int_arg<T> arg,
   // Write an integer in the format
   //   <left-padding><prefix><numeric-padding><digits><right-padding>
   // prefix contains chars in three lower bytes and the size in the fourth byte.
-  int num_digits = static_cast<int>(end - begin);
+  int num_digits = to_int(end - begin);
   // Slightly faster check for specs.width == 0 && specs.precision == -1.
   if ((specs.width | (specs.precision + 1)) == 0) {
     auto it = reserve(out, to_unsigned(num_digits) + (prefix >> 24));

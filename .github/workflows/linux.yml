@@ -37,6 +37,13 @@ jobs:
             build_type: Debug
             std: 20
             install: sudo apt install g++-11
+          # 32-bit x86 has no __int128 and uses x87 floating point.
+          - cxx: g++-11
+            build_type: Release
+            std: 17
+            cxxflags: -m32
+            cflags: -m32
+            install: sudo apt install g++-11-multilib
           - cxx: g++-13
             build_type: Release
             std: 23
@@ -223,6 +230,7 @@ jobs:
       working-directory: ${{runner.workspace}}/build
       env:
         CXX: ${{matrix.cxx}}
+        CFLAGS: ${{matrix.cflags}}
         CXXFLAGS: >-
           ${{matrix.cxxflags}}
           ${{ matrix.sanitizers && '-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all' || '' }}

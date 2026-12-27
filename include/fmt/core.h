@@ -462,6 +462,11 @@ FMT_CONSTEXPR auto to_unsigned(Int value) -> make_unsigned_t<Int> {
   return static_cast<make_unsigned_t<Int>>(value);
 }
 
+// Like static_cast<int> but avoids -Wuseless-cast on 32-bit targets.
+template <typename Int> constexpr auto to_int(Int value) -> int {
+  return static_cast<int>(value);
+}
+
 template <typename Char>
 using unsigned_char = conditional_t<sizeof(Char) == 1, unsigned char, unsigned>;
 
@@ -757,8 +762,8 @@ class basic_specs {
   // Character (code unit) type is erased to prevent template bloat.
   char fill_data_[max_fill_size] = {' '};
 
-  FMT_CONSTEXPR void set_fill_size(size_t size) {
-    data_ = (data_ & ~fill_size_mask) | (unsigned(size) << fill_size_shift);
+  FMT_CONSTEXPR void set_fill_size(unsigned size) {
+    data_ = (data_ & ~fill_size_mask) | (size << fill_size_shift);
   }
 
  public:
@@ -841,7 +846,7 @@ class basic_specs {
   template <typename Char>
   FMT_CONSTEXPR void set_fill(basic_string_view<Char> s) {
     auto size = s.size();
-    set_fill_size(size);
+    set_fill_size(static_cast<unsigned>(size));
     if (size == 1) {
       unsigned uchar = static_cast<detail::unsigned_char<Char>>(s[0]);
       fill_data_[0] = char(uchar);
@@ -854,7 +859,7 @@ class basic_specs {
   }
 
   FMT_CONSTEXPR void copy_fill_from(const basic_specs& specs) {
-    set_fill_size(specs.fill_size());
+    data_ = (data_ & ~fill_size_mask) | (specs.data_ & fill_size_mask);
     for (size_t i = 0; i < max_fill_size; ++i)
       fill_data_[i] = specs.fill_data_[i];
   }
