@@ -9,7 +9,7 @@
 
 #include <memory>
 
-#include "gtest/gtest.h"
+#include "gtest-extra.h"  // EXPECT_THROW_MSG
 
 TEST(args_test, basic) {
   fmt::dynamic_format_arg_store<fmt::format_context> store;
@@ -207,4 +207,31 @@ TEST(args_test, named_arg_count) {
   EXPECT_EQ(store.size(), 1);
   EXPECT_EQ(fmt::vformat("{0}", store), "42");
   EXPECT_THROW(fmt::vformat("{1}", store), fmt::format_error);
+}
+
+TEST(args_test, null_cstring) {
+  fmt::dynamic_format_arg_store<fmt::format_context> store;
+  const char* null_cstr = nullptr;
+  char* null_mut_cstr = nullptr;
+  char str[] = "abc";
+  char* mut_cstr = str;
+  const char* cstr = str;
+  store.push_back(null_cstr);
+  store.push_back(null_mut_cstr);
+  store.push_back(fmt::arg("a", null_cstr));
+  store.push_back(fmt::arg("b", null_mut_cstr));
+  store.push_back(cstr);
+  store.push_back(fmt::arg("c", mut_cstr));
+  str[0] = 'X';
+
+  EXPECT_EQ(fmt::vformat("{0:p} {1:p} {a:p} {b:p}", store), "0x0 0x0 0x0 0x0");
+  EXPECT_EQ(fmt::vformat("{4} {c}", store), "abc abc");
+  EXPECT_THROW_MSG((void)fmt::vformat("{0}", store), fmt::format_error,
+                   "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::vformat("{1}", store), fmt::format_error,
+                   "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::vformat("{a}", store), fmt::format_error,
+                   "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::vformat("{b}", store), fmt::format_error,
+                   "string pointer is null");
 }

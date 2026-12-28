@@ -127,6 +127,31 @@ FMT_EXPORT template <typename Context> class dynamic_format_arg_store {
     guard.release();
   }
 
+  template <typename T, FMT_ENABLE_IF(std::is_pointer<T>::value)>
+  void emplace_copy(const T& arg) {
+    if (!arg)
+      emplace_arg(arg);
+    else
+      emplace_arg(dynamic_args_.push<stored_t<T>>(arg));
+  }
+  template <typename T, FMT_ENABLE_IF(!std::is_pointer<T>::value)>
+  void emplace_copy(const T& arg) {
+    emplace_arg(dynamic_args_.push<stored_t<T>>(arg));
+  }
+  template <typename T, FMT_ENABLE_IF(std::is_pointer<T>::value)>
+  void emplace_copy(const char_type* name, const T& arg) {
+    if (!arg)
+      emplace_arg(named_arg<T, char_type>(name, arg));
+    else
+      emplace_arg(named_arg<stored_t<T>, char_type>(
+          name, dynamic_args_.push<stored_t<T>>(arg)));
+  }
+  template <typename T, FMT_ENABLE_IF(!std::is_pointer<T>::value)>
+  void emplace_copy(const char_type* name, const T& arg) {
+    emplace_arg(named_arg<stored_t<T>, char_type>(
+        name, dynamic_args_.push<stored_t<T>>(arg)));
+  }
+
  public:
   constexpr dynamic_format_arg_store() = default;
 
@@ -152,7 +177,7 @@ FMT_EXPORT template <typename Context> class dynamic_format_arg_store {
    */
   template <typename T> void push_back(const T& arg) {
     if FMT_CONSTEXPR20 (need_copy<T>::value)
-      emplace_arg(dynamic_args_.push<stored_t<T>>(arg));
+      emplace_copy(arg);
     else
       emplace_arg(detail::unwrap(arg));
   }
@@ -186,10 +211,9 @@ FMT_EXPORT template <typename Context> class dynamic_format_arg_store {
     const char_type* arg_name =
         dynamic_args_.push<std::basic_string<char_type>>(arg.name).c_str();
     if FMT_CONSTEXPR20 (need_copy<T>::value) {
-      emplace_arg(
-          fmt::arg(arg_name, dynamic_args_.push<stored_t<T>>(arg.value)));
+      emplace_copy(arg_name, arg.value);
     } else {
-      emplace_arg(fmt::arg(arg_name, arg.value));
+      emplace_arg(named_arg<T, char_type>(arg_name, arg.value));
     }
   }
 
