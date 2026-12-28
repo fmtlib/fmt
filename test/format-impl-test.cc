@@ -308,3 +308,10 @@ TEST(format_impl_test, to_utf8) {
   EXPECT_EQ(s, u.str());
   EXPECT_EQ(s.size(), u.size());
 }
+
+TEST(format_impl_test, write_significand_grouping) {
+  char buf[16] = {};
+  auto grouping = fmt::detail::digit_grouping<char>("\3", ",");
+  auto end = fmt::detail::write_significand(buf, "12345", 5, 4, '.', grouping);
+  EXPECT_EQ(std::string(buf, end), "1,234.5");
+}
