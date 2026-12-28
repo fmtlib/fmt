@@ -207,6 +207,9 @@ FMT_EXPORT template <typename Context> class dynamic_format_arg_store {
                "set of arguments includes set of named arguments");
     data_.reserve(new_cap);
     named_info_.reserve(new_cap_named);
+    // Update the pointer to named_info_ which may have been reallocated.
+    if (!named_info_.empty())
+      data_[0] = {named_info_.data(), named_info_.size()};
   }
 
   /// Returns the number of elements in the store.
