@@ -2808,19 +2808,70 @@ auto find_escape(const Char* begin, const Char* end)
   return result;
 }
 
+inline auto is_plain_ascii(unsigned char c) -> bool {
+  return static_cast<unsigned char>(c - 0x20u) < 0x5fu && c != '"' && c != '\\';
+}
+
 inline auto find_escape(const char* begin, const char* end)
     -> find_escape_result<char> {
   if FMT_CONSTEXPR20 (!use_utf8) return find_escape<char>(begin, end);
-  auto result = find_escape_result<char>{end, nullptr, 0};
-  for_each_codepoint(string_view(begin, to_unsigned(end - begin)),
-                     [&](uint32_t cp, string_view sv) {
-                       if (needs_escape(cp)) {
-                         result = {sv.begin(), sv.end(), cp};
-                         return false;
-                       }
-                       return true;
-                     });
-  return result;
+  const char* p = begin;
+  while (p != end) {
+    auto c = static_cast<unsigned char>(*p);
+    if (c < 0x80) {
+      if (!is_plain_ascii(c)) return {p, p + 1, c};
+      ++p;
+      if (p == end) return {end, nullptr, 0};
+      c = static_cast<unsigned char>(*p);
+      if (c < 0x80) {
+        if FMT_CONSTEXPR20 (!FMT_OPTIMIZE_SIZE) {
+          while (end - p >= 8) {
+            uint64_t w;
+            memcpy(&w, p, sizeof(w));
+            // For every byte b < 0x80, each addition stays < 0x100 (no cross-
+            // byte carry), so bit 7 of each byte in `stop` is 0 iff:
+            //   b <= 0x7e (w + 0x01; also catches 0x7f..0xfe),
+            //   b >= 0x20 (w + 0x60; also catches 0xff),
+            //   b != '"' ((w ^ 0x22) + 0x7f), b != '\\' ((w ^ 0x5c) + 0x7f).
+            // Thus `stop == 0` iff all 8 bytes are plain ASCII, independent of
+            // host endianness.
+            uint64_t ok_lo =
+                (w + 0x6060606060606060ULL) &
+                ((w ^ 0x2222222222222222ULL) + 0x7f7f7f7f7f7f7f7fULL) &
+                ((w ^ 0x5c5c5c5c5c5c5c5cULL) + 0x7f7f7f7f7f7f7f7fULL);
+            uint64_t stop =
+                ((w + 0x0101010101010101ULL) | ~ok_lo) & 0x8080808080808080ULL;
+            if (stop != 0) break;
+            p += 8;
+          }
+        }
+        while (p != end) {
+          c = static_cast<unsigned char>(*p);
+          if (!is_plain_ascii(c)) break;
+          ++p;
+        }
+        if (p == end) return {end, nullptr, 0};
+        if (c < 0x80) return {p, p + 1, c};
+      }
+    }
+    FMT_INDETERMINATE char buf[4];
+    const char* src = p;
+    if (end - p < 4) {
+      buf[0] = p[0];
+      buf[1] = end - p > 1 ? p[1] : '\0';
+      buf[2] = end - p > 2 ? p[2] : '\0';
+      buf[3] = '\0';
+      src = buf;
+    }
+    uint32_t cp = 0;
+    int error = 0;
+    auto decoded_end = utf8_decode(src, &cp, &error);
+    auto next = error ? p + 1 : p + (decoded_end - src);
+    if (error) cp = invalid_code_point;
+    if (needs_escape(cp)) return {p, next, cp};
+    p = next;
+  }
+  return {end, nullptr, 0};
 }
 
 template <size_t width, typename Char, typename OutputIt>

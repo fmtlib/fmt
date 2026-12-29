@@ -1091,6 +1091,84 @@ TEST(format_test, debug_presentation) {
   EXPECT_EQ(fmt::format("{:*^8?}", "中心"), R"(*"中心"*)");
 
   EXPECT_EQ(fmt::format("{:*^14?}", "A\t👈🤯ы猫"), R"(*"A\t👈🤯ы猫"*)");
+
+  // Exercise plain-ASCII fast path across all byte lanes, boundary bytes,
+  // lengths, and UTF-8 / truncated tail transitions.
+  for (size_t len = 0; len <= 35; ++len) {
+    auto plain = std::string(len, ' ');
+    for (size_t i = 0; i < len; ++i) {
+      auto ch = static_cast<char>(0x20 + (i % 95));
+      if (ch == '"' || ch == '\\') ch = '!';
+      plain[i] = ch;
+    }
+    EXPECT_EQ(fmt::format("{:?}", plain), "\"" + plain + "\"");
+  }
+
+  for (size_t pos = 0; pos < 16; ++pos) {
+    for (int b = 0; b < 128; ++b) {
+      auto s = std::string("abcdefghijklmnop");
+      s[pos] = static_cast<char>(b);
+      auto expected = std::string("\"") + s.substr(0, pos);
+      if (b == '\n') {
+        expected += "\\n";
+      } else if (b == '\r') {
+        expected += "\\r";
+      } else if (b == '\t') {
+        expected += "\\t";
+      } else if (b == '"' || b == '\\') {
+        expected += '\\';
+        expected += static_cast<char>(b);
+      } else if (b < 0x20 || b == 0x7f) {
+        expected += fmt::format("\\x{:02x}", b);
+      } else {
+        expected += static_cast<char>(b);
+      }
+      expected += s.substr(pos + 1) + "\"";
+      EXPECT_EQ(fmt::format("{:?}", s), expected);
+    }
+  }
+
+  if (fmt::detail::use_utf8) {
+    for (size_t pos = 0; pos < 16; ++pos) {
+      for (int b : {0x80, 0xc2, 0xe0, 0xf0, 0xfe, 0xff}) {
+        auto s = std::string("abcdefghijklmnop");
+        s[pos] = static_cast<char>(b);
+        auto expected = std::string("\"") + s.substr(0, pos) +
+                        fmt::format("\\x{:02x}", b) + s.substr(pos + 1) + "\"";
+        EXPECT_EQ(fmt::format("{:?}", s), expected);
+      }
+    }
+    auto ascii24 = std::string("0123456789abcdefghijklmn");
+    EXPECT_EQ(fmt::format("{:?}", "Σ" + ascii24), "\"Σ" + ascii24 + "\"");
+    EXPECT_EQ(fmt::format("{:?}", "Σ" + ascii24 + "\n" + ascii24),
+              "\"Σ" + ascii24 + "\\n" + ascii24 + "\"");
+    // Multi-byte printable, non-printable, and truncated UTF-8 at tail sizes
+    // 1..4 bytes.
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xce\xa3"),
+              "\"" + ascii24 + "\xce\xa3\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xcd\xb8"),
+              "\"" + ascii24 + "\\u0378\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xe4\xb8\xad"),
+              "\"" + ascii24 + "\xe4\xb8\xad\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xe2\x80\x8b"),
+              "\"" + ascii24 + "\\u200b\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xf0\x9f\xa6\x84"),
+              "\"" + ascii24 + "\xf0\x9f\xa6\x84\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xc2"),
+              "\"" + ascii24 + "\\xc2\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xe4\xb8"),
+              "\"" + ascii24 + "\\xe4\\xb8\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xf0\x9f\xa6"),
+              "\"" + ascii24 + "\\xf0\\x9f\\xa6\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\x80" + "z"),
+              "\"" + ascii24 + "\\x80z\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xed\xa0\x80"),
+              "\"" + ascii24 + "\\xed\\xa0\\x80\"");
+    EXPECT_EQ(fmt::format("{:?}", ascii24 + "\xc0\xaf"),
+              "\"" + ascii24 + "\\xc0\\xaf\"");
+    EXPECT_EQ(fmt::format("{:?}", std::string("abcdefgh\0ijklmnop", 17)),
+              R"("abcdefgh\x00ijklmnop")");
+  }
 }
 
 auto bad_dynamic_spec_msg = FMT_BUILTIN_TYPES
