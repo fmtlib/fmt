@@ -145,15 +145,11 @@ TEST(args_test, reserve) {
   store.reserve(2, 1);
   store.push_back(1.5f);
   store.push_back(fmt::arg("a", 42));
-  auto result = fmt::vformat("{} and {a}", store);
-  EXPECT_EQ("1.5 and 42", result);
-}
+  EXPECT_EQ(fmt::vformat("{} and {a}", store), "1.5 and 42");
 
-TEST(args_test, reserve_after_named_arg) {
-  fmt::dynamic_format_arg_store<fmt::format_context> store;
-  store.push_back(fmt::arg("a", 42));
+  // Growing named argument storage must not leave a dangling pointer to it.
   store.reserve(10, 10);
-  EXPECT_EQ(fmt::vformat("{a}", store), "42");
+  EXPECT_EQ(fmt::vformat("{} and {a}", store), "1.5 and 42");
 }
 
 struct copy_throwable {
