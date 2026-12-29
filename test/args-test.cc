@@ -63,6 +63,25 @@ TEST(args_test, custom_format) {
   EXPECT_EQ("cust=0 and cust=1 and cust=3", result);
 }
 
+struct string_convertible : custom_type {
+  operator std::string() const { return "converted"; }
+};
+
+FMT_BEGIN_NAMESPACE
+template <> struct formatter<string_convertible> : formatter<custom_type> {};
+FMT_END_NAMESPACE
+
+TEST(args_test, string_convertible_with_formatter) {
+  fmt::dynamic_format_arg_store<fmt::format_context> store;
+  auto c = string_convertible();
+  store.push_back(c);
+  ++c.i;
+  store.push_back(fmt::arg("name", c));
+  ++c.i;
+  store.push_back(std::cref(c));
+  EXPECT_EQ("cust=0 cust=1 cust=2", fmt::vformat("{0} {name} {2}", store));
+}
+
 struct to_stringable {
   friend auto to_string_view(to_stringable) -> fmt::string_view { return {}; }
 };
