@@ -10,6 +10,7 @@
 #include <array>
 #include <iterator>
 #include <list>
+#include <locale>
 #include <map>
 #include <type_traits>
 #include <vector>
@@ -202,6 +203,19 @@ TEST(compile_test, format_to) {
   end = fmt::format_to(buf, FMT_COMPILE("{:x}"), 42);
   *end = '\0';
   EXPECT_STREQ("2a", buf);
+}
+
+TEST(compile_test, format_to_localized_double) {
+  struct comma_grouping : std::numpunct<char> {
+   protected:
+    auto do_grouping() const -> std::string override { return "\03"; }
+  };
+  auto loc_old =
+      std::locale::global(std::locale(std::locale(), new comma_grouping()));
+  char buf[16];
+  auto end = fmt::format_to(buf, FMT_COMPILE("{:L}"), 1234.5);
+  std::locale::global(loc_old);
+  EXPECT_EQ("1,234.5", std::string(buf, end));
 }
 
 TEST(compile_test, format_variant) {
