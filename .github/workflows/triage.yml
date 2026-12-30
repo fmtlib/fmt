@@ -1,0 +1,42 @@
+name: triage
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  mass-submission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Don't show a failed check on the contributor's PR if the search fails.
+    continue-on-error: true
+    if: >-
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.author_association != 'MEMBER' &&
+      github.event.pull_request.author_association != 'OWNER' &&
+      github.event.pull_request.author_association != 'COLLABORATOR'
+    steps:
+    - name: Flag mass submissions
+      env:
+        GH_TOKEN: ${{ github.token }}
+        AUTHOR: ${{ github.event.pull_request.user.login }}
+        PR: ${{ github.event.pull_request.number }}
+      run: |
+        since=$(date -u -d '7 days ago' +%FT%TZ)
+        repos=$(gh api -X GET search/issues \
+          -f "q=is:pr is:public author:$AUTHOR created:>=$since" \
+          -f sort=created -f per_page=100 \
+          --jq '[.items[].repository_url | split("/repos/")[1]
+            | select(. != env.GITHUB_REPOSITORY and
+                     (startswith(env.AUTHOR + "/") | not))]
+            | unique | .[]')
+        count=$(grep -c . <<< "$repos" || true)
+        echo "Submitted PRs to $count external repositories in the past week:"
+        echo "$repos"
+        if (( count >= 20 )); then
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" \
+            -f 'labels[]=mass-submission' --silent
+        fi
