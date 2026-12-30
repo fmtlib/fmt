@@ -180,14 +180,19 @@ inline auto normalize_libcxx_inline_namespaces(string_view demangled_name_view,
   //  std::__cxx11::*             -> std::*
   //  std::filesystem::__cxx11::* -> std::filesystem::*
   if (demangled_name_view.starts_with("std::")) {
+    auto is_ident_char = [](char c) {
+      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+             (c >= '0' && c <= '9') || c == '_';
+    };
     char* to = begin + 5;  // std::
     for (const char *from = to, *end = begin + demangled_name_view.size();
          from < end;) {
-      // This is safe, because demangled_name is NUL-terminated.
-      if (from[0] == '_' && from[1] == '_') {
-        const char* next = from + 1;
-        while (next < end && *next != ':') next++;
-        if (next[0] == ':' && next[1] == ':') {
+      if (to[-2] == ':' && to[-1] == ':' && from + 1 < end && from[0] == '_' &&
+          from[1] == '_') {
+        const char* next = from + 2;
+        while (next < end && is_ident_char(*next)) next++;
+        if (next > from + 2 && next + 1 < end && next[0] == ':' &&
+            next[1] == ':') {
           from = next + 2;
           continue;
         }
