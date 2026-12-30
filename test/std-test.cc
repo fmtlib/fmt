@@ -197,6 +197,13 @@ TEST(std_test, expected) {
                         std::expected<int, decltype(values)>{
                             std::unexpected<decltype(values)>{values}}),
             "unexpected([\"a\\nb\"])");
+
+  const char* null_str = nullptr;
+  EXPECT_THROW_MSG(
+      (void)fmt::format("{}", std::expected<const char*, int>{null_str}),
+      fmt::format_error, "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::format("{}", std::unexpected{null_str}),
+                   fmt::format_error, "string pointer is null");
 #endif
 }
 
@@ -327,6 +334,10 @@ TEST(std_test, variant) {
   auto tuple = std::make_tuple(std::string("a\tb"), 'c');
   EXPECT_EQ(fmt::format("{}", std::variant<decltype(tuple)>{tuple}),
             "variant((\"a\\tb\", 'c'))");
+
+  char* null_str = nullptr;
+  EXPECT_THROW_MSG((void)fmt::format("{}", std::variant<char*, int>{null_str}),
+                   fmt::format_error, "string pointer is null");
 #endif
 }
 

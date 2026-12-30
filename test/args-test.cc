@@ -9,7 +9,7 @@
 
 #include <memory>
 
-#include "gtest/gtest.h"
+#include "gtest-extra.h"
 
 TEST(args_test, basic) {
   fmt::dynamic_format_arg_store<fmt::format_context> store;
@@ -210,4 +210,16 @@ TEST(args_test, named_arg_count) {
   EXPECT_EQ(store.size(), 1);
   EXPECT_EQ(fmt::vformat("{0}", store), "42");
   EXPECT_THROW(fmt::vformat("{1}", store), fmt::format_error);
+}
+
+TEST(args_test, null_string) {
+  fmt::dynamic_format_arg_store<fmt::format_context> store;
+  char* null_str = nullptr;
+  store.push_back(null_str);
+  store.push_back(fmt::arg("a", null_str));
+  EXPECT_EQ(fmt::vformat("{0:p} {a:p}", store), "0x0 0x0");
+  EXPECT_THROW_MSG((void)fmt::vformat("{0}", store), fmt::format_error,
+                   "string pointer is null");
+  EXPECT_THROW_MSG((void)fmt::vformat("{a}", store), fmt::format_error,
+                   "string pointer is null");
 }

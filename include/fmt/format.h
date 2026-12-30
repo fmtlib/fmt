@@ -3971,8 +3971,10 @@ FMT_CONSTEXPR auto write(OutputIt out, basic_string_view<Char> value)
   return copy_noinline<Char>(value.begin(), value.end(), out);
 }
 
+// C strings go through the null-checking `const Char*` overload below.
 template <typename Char, typename OutputIt, typename T,
-          FMT_ENABLE_IF(has_to_string_view<T>::value)>
+          FMT_ENABLE_IF(has_to_string_view<T>::value &&
+                        !std::is_pointer<T>::value)>
 constexpr auto write(OutputIt out, const T& value) -> OutputIt {
   return write<Char>(out, detail::to_string_view(value));
 }

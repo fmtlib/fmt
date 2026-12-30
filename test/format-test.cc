@@ -2400,6 +2400,9 @@ FMT_END_NAMESPACE
 
 TEST(format_test, to_string) {
   EXPECT_EQ(fmt::to_string(42), "42");
+  char* null_str = nullptr;
+  EXPECT_THROW_MSG((void)fmt::to_string(null_str), format_error,
+                   "string pointer is null");
   EXPECT_EQ(fmt::to_string(reinterpret_cast<void*>(0x1234)), "0x1234");
   EXPECT_EQ(fmt::to_string(nullptr), "0x0");
   EXPECT_EQ(fmt::to_string(adl_test::fmt::detail::foo()), "foo");
