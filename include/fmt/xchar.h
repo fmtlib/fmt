@@ -331,9 +331,16 @@ inline auto formatted_size(const S& fmt, T&&... args) -> size_t {
 inline void vprint(std::FILE* f, wstring_view fmt, wformat_args args) {
   FMT_INDETERMINATE auto buf = wmemory_buffer();
   detail::vformat_to(buf, fmt, args);
+  auto size = buf.size();
   buf.push_back(L'\0');
-  if (std::fputws(buf.data(), f) == -1)
+  if (std::wmemchr(buf.data(), L'\0', size)) {
+    for (size_t i = 0; i < size; ++i) {
+      if (std::fputwc(buf[i], f) == WEOF)
+        FMT_THROW(system_error(errno, FMT_STRING("cannot write to file")));
+    }
+  } else if (std::fputws(buf.data(), f) == -1) {
     FMT_THROW(system_error(errno, FMT_STRING("cannot write to file")));
+  }
 }
 
 inline void vprint(wstring_view fmt, wformat_args args) {
