@@ -10,6 +10,8 @@
 #include <fmt/core.h>
 #include <limits.h>  // INT_MAX
 
+#include <cstring>
+
 constexpr size_t max_c_format_args = 16;
 
 static int convert_c_format_args(
@@ -18,7 +20,11 @@ static int convert_c_format_args(
   if (num_args > max_c_format_args) return fmt_error_invalid_arg;
 
   for (size_t i = 0; i < num_args; ++i) {
-    switch (args[i].type) {
+    // A C caller can pass a tag outside the enum's range. Read its underlying
+    // representation without invoking C++'s undefined enum conversion.
+    auto tag = fmt::underlying_t<fmt_type>();
+    std::memcpy(&tag, &args[i].type, sizeof(tag));
+    switch (tag) {
     case fmt_int:    format_args[i] = args[i].value.int_value; break;
     case fmt_uint:   format_args[i] = args[i].value.uint_value; break;
     case fmt_bool:   format_args[i] = args[i].value.bool_value; break;
