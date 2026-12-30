@@ -747,6 +747,21 @@ TEST(chrono_test, invalid_colons) {
                fmt::format_error);
 }
 
+TEST(chrono_test, default_duration_uses_requested_locale) {
+  struct punct : std::numpunct<char> {
+    auto do_decimal_point() const -> char override { return ','; }
+    auto do_thousands_sep() const -> char override { return '_'; }
+    auto do_grouping() const -> std::string override { return std::string(1, 3); }
+  };
+  auto loc = std::locale(std::locale::classic(), new punct);
+  auto d = std::chrono::duration<double>(1234.5);
+  EXPECT_EQ(fmt::format(loc, "{:L}", std::chrono::seconds(12345)), "12_345s");
+  EXPECT_EQ(fmt::format(loc, "{:L}", d), "1_234,5s");
+  EXPECT_EQ(fmt::format(loc, "{:.2L}", d), "1_234,50s");
+  EXPECT_EQ(fmt::format(loc, "{:>12L}", d), "    1_234,5s");
+  EXPECT_EQ(fmt::format(loc, "{}", d), "1234.5s");
+}
+
 TEST(chrono_test, negative_durations) {
   EXPECT_EQ(fmt::format("{:%Q}", std::chrono::seconds(-12345)), "-12345");
   EXPECT_EQ(fmt::format("{:%H:%M:%S}", std::chrono::seconds(-12345)),
