@@ -51,6 +51,15 @@ TEST(std_test, path) {
 #  endif
 }
 
+TEST(std_test, long_path) {
+  auto name = std::string(80, 'a') + "//file.txt";
+  auto p = std::filesystem::path(name);
+  EXPECT_EQ(fmt::format("{}", p), name);
+  EXPECT_EQ(fmt::format("{:>{}}", p, name.size() + 2), "  " + name);
+  EXPECT_EQ(fmt::format("{:?}", p), fmt::format("{:?}", name));
+  EXPECT_EQ(fmt::format("{:?g}", p), fmt::format("{:?}", p.generic_string()));
+}
+
 // Intentionally delayed include to test #4303
 #  include "fmt/ranges.h"
 
