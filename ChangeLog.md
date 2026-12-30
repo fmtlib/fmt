@@ -93,6 +93,13 @@
 
 - Changed `fmt::vformat_to` to take the output iterator by value.
 
+- Clarified that a default-constructed `formatter` must be equivalent to one
+  that has parsed an empty format specification, so `parse` may be omitted
+  when the specification is absent or empty, as `fmt::join` of tuples already
+  did. Default state set up in `parse` should be moved to a constructor or
+  default member initializers. This fixes formatting of nested ranges in
+  `fmt::join` of tuples (https://github.com/fmtlib/fmt/pull/5085).
+
 - Made `FMT_OPTIMIZE_SIZE` default to 1 when optimizing for size with `-Os` or
   `-Oz`.
 

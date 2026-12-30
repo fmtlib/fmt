@@ -142,6 +142,8 @@ TEST(std_test, optional) {
   EXPECT_EQ(fmt::format("{}", std::optional{std::string{"string"}}),
             "optional(\"string\")");
   EXPECT_EQ(fmt::format("{}", std::optional{'C'}), "optional(\'C\')");
+  EXPECT_EQ(fmt::format("{}", fmt::join(std::tuple{std::optional{'C'}}, "")),
+            "optional(\'C\')");
   EXPECT_EQ(fmt::format("{:.{}f}", std::optional{3.14}, 1), "optional(3.1)");
 
   struct unformattable {};

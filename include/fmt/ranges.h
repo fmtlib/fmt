@@ -262,12 +262,10 @@ template <range_format K>
 using range_format_constant = std::integral_constant<range_format, K>;
 
 // These are not generic lambdas for compatibility with C++11.
-template <typename Char> struct parse_empty_specs {
+struct enable_debug_format {
   template <typename Formatter> FMT_CONSTEXPR void operator()(Formatter& f) {
-    f.parse(ctx);
     detail::maybe_set_debug_format(f, true);
   }
-  parse_context<Char>& ctx;
 };
 template <typename FormatContext> struct format_tuple_element {
   using char_type = typename FormatContext::char_type;
@@ -332,7 +330,9 @@ struct formatter<
   friend class detail::nested_format_specs<Char>;
 
  public:
-  FMT_CONSTEXPR formatter() {}
+  FMT_CONSTEXPR formatter() {
+    detail::for_each(formatters_, detail::enable_debug_format());
+  }
 
   FMT_CONSTEXPR void set_separator(basic_string_view<Char> sep) {
     separator_ = sep;
@@ -354,8 +354,6 @@ struct formatter<
       set_separator({});
     }
     if (it != end && *it != '}') report_error("invalid format specifier");
-    ctx.advance_to(it);
-    detail::for_each(formatters_, detail::parse_empty_specs<Char>{ctx});
     return it;
   }
 
@@ -432,7 +430,9 @@ struct range_formatter<
   friend class detail::nested_format_specs<Char>;
 
  public:
-  FMT_CONSTEXPR range_formatter() {}
+  FMT_CONSTEXPR range_formatter() {
+    detail::maybe_set_debug_format(underlying_, true);
+  }
 
   FMT_CONSTEXPR auto underlying() -> detail::range_formatter_type<Char, T>& {
     return underlying_;
@@ -451,7 +451,6 @@ struct range_formatter<
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
     auto it = ctx.begin();
     auto end = ctx.end();
-    detail::maybe_set_debug_format(underlying_, true);
     if (it == end) return underlying_.parse(ctx);
 
     it = specs_.parse(it, end, ctx, ':');
@@ -582,7 +581,9 @@ struct formatter<
   friend class detail::nested_format_specs<Char>;
 
  public:
-  FMT_CONSTEXPR formatter() {}
+  FMT_CONSTEXPR formatter() {
+    detail::for_each(formatters_, detail::enable_debug_format());
+  }
 
   FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
     auto it = ctx.begin();
@@ -597,9 +598,7 @@ struct formatter<
         if (*it != ':') report_error("invalid format specifier");
         ++it;
       }
-      ctx.advance_to(it);
     }
-    detail::for_each(formatters_, detail::parse_empty_specs<Char>{ctx});
     return it;
   }
 
@@ -649,13 +648,19 @@ struct formatter<
 
   formatter<string_type, Char> underlying_;
 
- public:
-  FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
-    auto it = underlying_.parse(ctx);
+  FMT_CONSTEXPR void init_debug_format() {
     if FMT_CONSTEXPR20 (range_format_kind<R, Char>::value ==
                         range_format::debug_string) {
       underlying_.set_debug_format();
     }
+  }
+
+ public:
+  FMT_CONSTEXPR formatter() { init_debug_format(); }
+
+  FMT_CONSTEXPR auto parse(parse_context<Char>& ctx) -> const Char* {
+    auto it = underlying_.parse(ctx);
+    init_debug_format();
     return it;
   }
 

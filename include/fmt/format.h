@@ -4031,8 +4031,6 @@ template <typename Char, typename OutputIt, typename T,
                         !std::is_fundamental<T>::value)>
 FMT_CONSTEXPR auto write(OutputIt out, const T& value) -> OutputIt {
   auto f = formatter<T, Char>();
-  auto parse_ctx = parse_context<Char>({});
-  f.parse(parse_ctx);
   auto ctx = basic_format_context<OutputIt, Char>(out, {}, {});
   return f.format(value, ctx);
 }

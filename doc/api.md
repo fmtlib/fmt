@@ -221,6 +221,12 @@ In general the formatter has the following form:
         -> format_context::iterator;
     };
 
+A default-constructed formatter must be equivalent to one that has parsed
+an empty format specification. {fmt} may omit the call to `parse` when the
+format specification is absent or empty, e.g. for `{}`, so the formatter must
+initialize its default state in a constructor or default member initializers
+rather than in `parse`.
+
 It is recommended to at least support fill, align and width that apply
 to the whole object and have the same semantics as in standard
 formatters.

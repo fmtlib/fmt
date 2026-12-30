@@ -228,25 +228,6 @@ TEST(ranges_test, format_tuple) {
   EXPECT_TRUE((fmt::is_formattable<std::tuple<int, float>>::value));
 }
 
-struct not_default_formattable {};
-struct bad_format {};
-
-FMT_BEGIN_NAMESPACE
-template <> struct formatter<not_default_formattable> {
-  auto parse(format_parse_context&) -> const char* { throw bad_format(); }
-  auto format(not_default_formattable, format_context& ctx)
-      -> format_context::iterator {
-    return ctx.out();
-  }
-};
-FMT_END_NAMESPACE
-
-TEST(ranges_test, tuple_parse_calls_element_parse) {
-  auto f = fmt::formatter<std::tuple<not_default_formattable>>();
-  auto ctx = fmt::format_parse_context("");
-  EXPECT_THROW(f.parse(ctx), bad_format);
-}
-
 struct tuple_like {
   int i;
   std::string str;
@@ -471,6 +452,16 @@ TEST(ranges_test, join_tuple) {
   // Tuple-like.
   auto t5 = tuple_like{42, "foo"};
   EXPECT_EQ(fmt::format("{}", fmt::join(t5, ", ")), "42, foo");
+
+  // Nested ranges are formatted the same as in a range join (#5085).
+  auto v = std::vector<std::string>{"a, b", "c"};
+  EXPECT_EQ(fmt::format("{}", fmt::join(std::make_tuple(v, v), "; ")),
+            "[\"a, b\", \"c\"]; [\"a, b\", \"c\"]");
+  auto m = std::map<std::string, std::vector<std::string>>{{"a", {"b"}}};
+  auto t = std::make_tuple(m, std::make_tuple(std::string("c")),
+                           vector_debug_string{'d'});
+  EXPECT_EQ(fmt::format("{}", fmt::join(t, "; ")),
+            "{\"a\": [\"b\"]}; (\"c\"); \"d\"");
 
 #if FMT_TUPLE_JOIN_SPECIFIERS
   // Specs applied to each element.
