@@ -9,6 +9,7 @@
 
 #include <memory>
 
+#include "fmt/xchar.h"
 #include "gtest-extra.h"
 
 TEST(args_test, basic) {
@@ -100,6 +101,18 @@ TEST(args_test, named_strings) {
   store.push_back(fmt::arg("a2", std::cref(str)));
   str[0] = 'X';
   EXPECT_EQ("1234567890 and X234567890", fmt::vformat("{a1} and {a2}", store));
+}
+
+TEST(args_test, wide_named_args) {
+  fmt::dynamic_format_arg_store<fmt::wformat_context> store;
+  auto name = std::wstring(L"value");
+  auto value = std::wstring(L"a\0b", 3);
+  store.push_back(fmt::arg(name.c_str(), value));
+  store.push_back(fmt::arg(L"count", 42));
+  name.assign(L"other");
+  value.assign(L"changed");
+  EXPECT_EQ(std::wstring(L"a\0b 42", 6),
+            fmt::vformat(fmt::wstring_view(L"{value} {count}"), store));
 }
 
 TEST(args_test, named_arg_by_ref) {

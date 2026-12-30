@@ -192,13 +192,13 @@ FMT_EXPORT template <typename Context> class dynamic_format_arg_store {
   template <typename T> void push_back(const named_arg<T, char_type>& arg) {
     const char_type* arg_name =
         dynamic_args_.push<std::basic_string<char_type>>(arg.name).c_str();
+    // The wchar_t overload of fmt::arg may be declared after this template.
     if FMT_CONSTEXPR20 (need_copy<T>::value) {
-      if (!is_null(arg.value)) {
-        return emplace_arg(
-            fmt::arg(arg_name, dynamic_args_.push<stored_t<T>>(arg.value)));
-      }
+      if (!is_null(arg.value))
+        return emplace_arg(named_arg<stored_t<T>, char_type>(
+            arg_name, dynamic_args_.push<stored_t<T>>(arg.value)));
     }
-    emplace_arg(fmt::arg(arg_name, arg.value));
+    emplace_arg(named_arg<T, char_type>(arg_name, arg.value));
   }
 
   /// Erase all elements from the store.
