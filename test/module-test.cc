@@ -17,7 +17,7 @@
 #include <system_error>
 #include <version>
 #if defined(__cpp_impl_reflection) && __has_include(<meta>)
-#  include <meta>  // to instantiate the formatter for annotated enums
+#  include <meta>  // to instantiate the formatters for annotated types
 #endif
 #include <gmock/gmock.h>
 
@@ -371,17 +371,22 @@ TEST(module_test, compile_format_string) {
 #endif
 }
 
-// Enum formatting is only exported if the module was built with C++26
+// Enum and struct formatting are only exported if the module was built with C++26
 // reflection enabled.
 #if defined(__cpp_impl_reflection) && defined(__cpp_lib_reflection) && \
     defined(__cpp_lib_define_static)
 // clang-format doesn't support annotations yet.
 // clang-format off
 enum class [[=fmt::as_identifiers]] color { red, green, blue };
+struct [[=fmt::as_members]] point { int x; int y; };
 // clang-format on
 
 TEST(module_test, format_enum) {
   EXPECT_EQ("green", fmt::format("{}", color::green));
   EXPECT_EQ("  red", fmt::format("{:>5}", color::red));
+}
+
+TEST(module_test, format_struct) {
+  EXPECT_EQ("point{x: 1, y: 2}", fmt::format("{}", point{1, 2}));
 }
 #endif
