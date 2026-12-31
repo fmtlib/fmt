@@ -65,6 +65,34 @@ TEST(format_impl_test, count_digits) {
   test_count_digits<uint64_t>();
 }
 
+template <int BITS, typename Int> void test_count_digits_bits() {
+  auto ref = [](Int m) {
+    int num_digits = 0;
+    do {
+      ++num_digits;
+    } while ((m >>= BITS) != 0);
+    return num_digits;
+  };
+  EXPECT_EQ(fmt::detail::count_digits<BITS>(Int(0)), 1);
+  EXPECT_EQ(fmt::detail::count_digits<BITS>(Int(1)), 1);
+  for (int k = 1; k < std::numeric_limits<Int>::digits; ++k) {
+    Int p = Int(1) << k;
+    EXPECT_EQ(fmt::detail::count_digits<BITS>(p - 1), ref(p - 1));
+    EXPECT_EQ(fmt::detail::count_digits<BITS>(p), ref(p));
+  }
+  EXPECT_EQ(fmt::detail::count_digits<BITS>(max_value<Int>()),
+            ref(max_value<Int>()));
+}
+
+TEST(format_impl_test, count_digits_bits) {
+  test_count_digits_bits<1, uint32_t>();
+  test_count_digits_bits<3, uint32_t>();
+  test_count_digits_bits<4, uint32_t>();
+  test_count_digits_bits<1, uint64_t>();
+  test_count_digits_bits<3, uint64_t>();
+  test_count_digits_bits<4, uint64_t>();
+}
+
 #if FMT_USE_INT128
 TEST(format_impl_test, count_digits_uint128) {
   auto n = static_cast<__uint128_t>(1);
