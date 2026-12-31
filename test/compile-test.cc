@@ -534,6 +534,13 @@ TEST(compile_time_formatting_test, integer) {
   EXPECT_EQ("**-42", test_format<6>(FMT_COMPILE("{:*>5}"), -42));
 }
 
+#  if defined(__cpp_lib_byte) && defined(__cpp_lib_constexpr_functional)
+TEST(compile_time_formatting_test, byte_reference) {
+  constexpr auto b = std::byte(42);
+  EXPECT_EQ("2a", test_format<3>(FMT_COMPILE("{:x}"), std::cref(b)));
+}
+#  endif
+
 TEST(compile_time_formatting_test, char) {
   EXPECT_EQ("c", test_format<2>(FMT_COMPILE("{}"), 'c'));
 

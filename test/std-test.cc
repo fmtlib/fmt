@@ -654,6 +654,16 @@ TEST(std_test, format_reference_wrapper) {
   EXPECT_EQ(fmt::to_string(std::ref(num)), "35");
   EXPECT_EQ(fmt::format("{}", std::cref(num)), "35");
   EXPECT_EQ(fmt::format("{}", std::ref(num)), "35");
+
+#ifdef __cpp_lib_byte
+  auto b = std::byte(42);
+  EXPECT_EQ(fmt::to_string(std::ref(b)), "42");
+  EXPECT_EQ(fmt::to_string(std::cref(b)), "42");
+  EXPECT_EQ(fmt::format("{:x}", std::ref(b)), "2a");
+  EXPECT_EQ(fmt::format("{:x}", std::cref(b)), "2a");
+  b = std::byte(4);
+  EXPECT_EQ(fmt::format("{:{}}", 42, std::cref(b)), "  42");
+#endif
 }
 
 // Regression test for https://github.com/fmtlib/fmt/issues/4424.

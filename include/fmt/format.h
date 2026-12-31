@@ -4035,6 +4035,14 @@ FMT_CONSTEXPR auto write(OutputIt out, const T& value) -> OutputIt {
   return f.format(value, ctx);
 }
 
+template <typename Char, typename OutputIt, typename T,
+          FMT_ENABLE_IF(std::is_class<T>::value &&
+                        !has_to_string_view<T>::value &&
+                        use_format_as_member<T>::value)>
+FMT_CONSTEXPR auto write(OutputIt out, const T& value) -> OutputIt {
+  return write<Char>(out, formatter<T>::format_as(value));
+}
+
 template <typename T>
 using is_builtin =
     bool_constant<std::is_same<T, int>::value || FMT_BUILTIN_TYPES>;
