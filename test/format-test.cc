@@ -403,12 +403,28 @@ struct stateful_allocator {
     return std::allocator<char>().allocate(n);
   }
   void deallocate(char* p, size_t n) {
+    ASSERT_NE(p, nullptr);
     std::allocator<char>().deallocate(p, n);
   }
   friend auto operator==(stateful_allocator a, stateful_allocator b) -> bool {
     return a.id == b.id;
   }
 };
+
+TEST(memory_buffer_test, move_ctor_unequal_allocators_dynamic) {
+  using buffer_type = basic_memory_buffer<char, 4, stateful_allocator>;
+  buffer_type source(stateful_allocator{1});
+  source.append(string_view("source"));
+  ASSERT_GT(source.capacity(), 4u);
+
+  // The destination uses the default allocator (id 0). Since the source uses
+  // id 1 and owns heap storage, the destination must copy the text.
+  buffer_type moved(std::move(source));
+
+  EXPECT_EQ(std::string(moved.data(), moved.size()), "source");
+  EXPECT_EQ(moved.get_allocator().id, 0);
+  EXPECT_GT(moved.capacity(), 4u);
+}
 
 TEST(memory_buffer_test, move_assignment_unequal_allocators) {
   using buffer_type = basic_memory_buffer<char, 4, stateful_allocator>;
