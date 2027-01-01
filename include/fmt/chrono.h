@@ -1564,18 +1564,25 @@ template <typename T> struct make_unsigned_or_unchanged<T, true> {
 
 template <typename Char, typename Rep, typename OutputIt,
           FMT_ENABLE_IF(std::is_integral<Rep>::value)>
-auto format_duration_value(OutputIt out, Rep val, int) -> OutputIt {
-  return write<Char>(out, +val);  // Promote char to int.
+auto format_duration_value(OutputIt out, Rep val, int, bool localized = false,
+                           locale_ref loc = {}) -> OutputIt {
+  if (!localized) return write<Char>(out, +val);  // Promote char to int.
+  auto specs = format_specs();
+  specs.set_localized();
+  return write<Char>(out, +val, specs, loc);
 }
 
 template <typename Char, typename Rep, typename OutputIt,
           FMT_ENABLE_IF(std::is_floating_point<Rep>::value)>
-auto format_duration_value(OutputIt out, Rep val, int precision) -> OutputIt {
+auto format_duration_value(OutputIt out, Rep val, int precision,
+                           bool localized = false, locale_ref loc = {})
+    -> OutputIt {
   auto specs = format_specs();
+  if (localized) specs.set_localized();
   specs.precision = precision;
   specs.set_type(precision >= 0 ? presentation_type::fixed
                                 : presentation_type::general);
-  return write<Char>(out, val, specs);
+  return write<Char>(out, val, specs, loc);
 }
 
 template <typename Char, typename OutputIt>
@@ -2083,7 +2090,8 @@ struct formatter<std::chrono::duration<Rep, Period>, Char> {
     detail::handle_dynamic_spec(specs.dynamic_precision(), precision,
                                 precision_ref_, ctx);
     if (begin == end || *begin == '}') {
-      out = detail::format_duration_value<Char>(out, d.count(), precision);
+      out = detail::format_duration_value<Char>(out, d.count(), precision,
+                                                specs.localized(), ctx.locale());
       detail::format_duration_unit<Char, Period>(out);
     } else {
       auto f =
