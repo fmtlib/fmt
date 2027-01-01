@@ -83,6 +83,15 @@ void test_buffer_size_query(void) {
   ASSERT_INT_EQ(size, 15);
 }
 
+void test_invalid_arg_type(void) {
+  fmt_arg arg = {0};
+  arg.type = (fmt_type)32;
+  char buf[8];
+  ASSERT_INT_EQ(fmt_vformat(buf, sizeof(buf), "{}", &arg, 1),
+                fmt_error_invalid_arg);
+  ASSERT_INT_EQ(fmt_vprint(stdout, "{}", &arg, 1), fmt_error_invalid_arg);
+}
+
 void test_print(void) {
   FILE* file = tmpfile();
   if (!file) {
@@ -107,6 +116,7 @@ int main(void) {
   test_types();
   test_zero_arguments();
   test_buffer_size_query();
+  test_invalid_arg_type();
   test_print();
   printf("C API tests passed\n");
 }
