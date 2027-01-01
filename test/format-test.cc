@@ -397,6 +397,8 @@ struct stateful_allocator {
   using value_type = char;
   int id;
 
+  explicit stateful_allocator(int allocator_id = 0) : id(allocator_id) {}
+
   auto allocate(size_t n) -> char* {
     return std::allocator<char>().allocate(n);
   }
