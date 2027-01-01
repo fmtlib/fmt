@@ -11,11 +11,22 @@
 
 #  define FMT_BUILTIN_TYPES 0
 #  include "fmt/compile.h"
+#  include "fmt/std.h"
 
 TEST(no_builtin_types_test, format) {
   EXPECT_EQ(fmt::format("{}", 42), "42");
   EXPECT_EQ(fmt::format("{}", 42L), "42");
 }
+
+#  ifdef __cpp_lib_byte
+TEST(no_builtin_types_test, byte_reference) {
+  auto b = std::byte(42);
+  const auto ref = std::ref(b);
+  const auto cref = std::cref(b);
+  EXPECT_EQ(fmt::format("{:x}", ref), "2a");
+  EXPECT_EQ(fmt::format("{}", cref), "42");
+}
+#  endif
 
 TEST(no_builtin_types_test, double_is_custom_type) {
   double d = 42;

@@ -2268,7 +2268,10 @@ template <typename Context> class value {
 
   template <typename T, FMT_ENABLE_IF(use_format_as<T>::value)>
   constexpr value(const T& x) : value(format_as(x)) {}
-  template <typename T, FMT_ENABLE_IF(use_format_as_member<T>::value)>
+  // A mapped byte still needs a custom handle when built-in types are off.
+  template <typename T, FMT_ENABLE_IF(use_format_as_member<T>::value),
+            FMT_ENABLE_IF(stored_type_constant<T, Context>::value !=
+                          type::custom_type)>
   constexpr value(const T& x) : value(formatter<T>::format_as(x)) {}
 
   template <typename T, FMT_ENABLE_IF(is_named_arg<T>::value)>
