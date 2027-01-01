@@ -316,13 +316,14 @@ struct float128 {};
 template <typename T> using is_float128 = std::is_same<T, float128>;
 
 #if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__)
-constexpr bool is_big_endian = __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian =
+    __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__;
 #elif defined(__BIG_ENDIAN__)
-constexpr bool is_big_endian = true;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian = true;
 #elif defined(__LITTLE_ENDIAN__)  // IAR
-constexpr bool is_big_endian = !__LITTLE_ENDIAN__;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian = !__LITTLE_ENDIAN__;
 #elif defined(_WIN32)
-constexpr bool is_big_endian = false;
+FMT_INLINE_VARIABLE constexpr bool is_big_endian = false;
 #else
 #  error "unable to detect byte order"
 #endif
@@ -917,11 +918,15 @@ template <typename Float> auto to_decimal(Float value) noexcept -> dec_fp<>;
 // 5 (or 1/5 for k < 0) to the k as a fixed-width significand * 2**exp, top bit
 // set in work_limbs little-endian limbs, folding 2**k into the exponent.
 namespace pow10 {
-constexpr int work_bits = 320;                  // internal working precision
-constexpr int work_limbs = work_bits / 64;      // working limbs (5)
-constexpr int result_bits = 256;                // bits kept in a returned power
-constexpr int result_limbs = result_bits / 64;  // result limbs (4)
-constexpr int max_exp = 6000;
+// internal working precision
+FMT_INLINE_VARIABLE constexpr int work_bits = 320;
+// working limbs (5)
+FMT_INLINE_VARIABLE constexpr int work_limbs = work_bits / 64;
+// bits kept in a returned power
+FMT_INLINE_VARIABLE constexpr int result_bits = 256;
+// result limbs (4)
+FMT_INLINE_VARIABLE constexpr int result_limbs = result_bits / 64;
+FMT_INLINE_VARIABLE constexpr int max_exp = 6000;
 
 // out[0..na+nb) = a[0..na) * b[0..nb), base 2**64, little endian.
 inline void mul(const uint64_t* a, int na, const uint64_t* b, int nb,

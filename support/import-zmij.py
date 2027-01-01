@@ -226,7 +226,7 @@ def generate(zmij_dir):
             '  int n = 64;\n'
             '  for (; x > 0; x >>= 1) --n;\n'
             '  return n;\n'
-            '}\n', 'using fmt::detail::clz;\n')
+            '}\n', 'using fmt::detail::clz;\nusing fmt::detail::to_int;\n')
     # fmt's uint128 has the members and operators that the imported code uses.
     h = sub(h, zmij_uint128,
             'using fmt::detail::uint128;\nusing fmt::detail::uint128_t;\n')
@@ -343,14 +343,14 @@ def generate(zmij_dir):
             lines[i] = re.sub(r'^(\[\[\w+\]\] )?((ZMIJ_CONSTEXPR(20)? )?'
                               r'(auto|void) )', r'\1inline \2', line)
     cc = '\n'.join(lines)
-    # Variables that inline functions odr-use must not have internal linkage.
-    cc = sub(cc, '\nconstexpr uint64_t pow10s[] = {\n',
-             '\nFMT_INLINE_VARIABLE constexpr uint64_t pow10s[] = {\n')
-    cc = sub(cc, '\nconstexpr uint64_t zeros = ',
-             '\nFMT_INLINE_VARIABLE constexpr uint64_t zeros = ')
-    cc = sub(cc, '\nalignas(64) constexpr data static_data = {};\n',
-             '\nalignas(64) FMT_INLINE_VARIABLE constexpr data static_data '
-             '= {};\n')
+    # Namespace-scope variables used by inline functions must not have internal
+    # linkage: an odr-use breaks the ODR, and GCC rejects any use in a module
+    # (https://gcc.gnu.org/bugzilla/show_bug.cgi?id=129894). A trailing comment
+    # moves to its own line to fit.
+    cc = re.sub(r'^((?:alignas\(\d+\) )?)constexpr ([^(=\n]* = .*?)'
+                r'(?: +(//.*))?$',
+                lambda m: (m[3] + '\n' if m[3] else '') + m[1] +
+                'FMT_INLINE_VARIABLE constexpr ' + m[2], cc, flags=re.M)
     # fmt formats long double and __float128 in its headers, so to_decimal_big
     # and the powers of 10 it computes move to the format.h block.
     cc, pow10 = take(cc, '// Computes a power of ten on the fly',
@@ -385,6 +385,9 @@ def generate(zmij_dir):
     h = h[:i] + 'FMT_BEGIN_NAMESPACE\n' + h[i:]
     cc = (f'{marker} from zmij.cc at\n// {commit}.\n//\n' + license + '\n' +
           cc[:j] + 'FMT_BEGIN_NAMESPACE\n' + cc[j:])
+    # fmt's to_int avoids -Wuseless-cast on 32-bit targets.
+    h = sub(h, 'num_digits = int(digits + digits_size - p);',
+            'num_digits = to_int(digits + digits_size - p);')
     return rename_macros(h), rename_macros(cc)
 
 
