@@ -1593,19 +1593,21 @@ FMT_CONSTEXPR20 auto fill_n(T* out, Size count, char value) -> T* {
   memset(out, value, to_unsigned(count));
   return out + count;
 }
-template <typename T>
-FMT_CONSTEXPR auto fill_n(basic_appender<T> out, size_t n, T value)
+// A template Size makes this overload win over the generic one for any count type.
+template <typename T, typename Size>
+FMT_CONSTEXPR auto fill_n(basic_appender<T> out, Size count, T value)
     -> basic_appender<T> {
+  size_t n = to_unsigned(count);
   if (is_constant_evaluated(true))
     return fill_n<basic_appender<T>, size_t, T>(out, n, value);
   auto& buf = get_container(out);
   while (n != 0) {
     buf.try_reserve(buf.size() + n);
     auto size = buf.size();
-    auto count = min_of(n, buf.capacity() - size);
-    buf.try_resize(size + count);
-    detail::fill_n(buf.data() + size, count, value);
-    n -= count;
+    auto chunk = min_of(n, buf.capacity() - size);
+    buf.try_resize(size + chunk);
+    detail::fill_n(buf.data() + size, chunk, value);
+    n -= chunk;
   }
   return out;
 }
