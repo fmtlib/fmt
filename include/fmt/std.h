@@ -335,9 +335,11 @@ template <typename Char> struct formatter<std::filesystem::path, Char> {
   template <typename FormatContext>
   auto format(const std::filesystem::path& p, FormatContext& ctx) const {
     auto specs = specs_;
-    auto path_string =
-        !path_type_ ? p.native()
-                    : p.generic_string<std::filesystem::path::value_type>();
+    auto generic = path_type_
+                       ? p.generic_string<std::filesystem::path::value_type>()
+                       : std::filesystem::path::string_type();
+    // A reference to avoid copying the native string.
+    const auto& path_string = path_type_ ? generic : p.native();
 
     detail::handle_dynamic_spec(specs.dynamic_width(), specs.width, width_ref_,
                                 ctx);
