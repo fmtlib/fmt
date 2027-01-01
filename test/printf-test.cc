@@ -46,6 +46,15 @@ auto test_sprintf(fmt::basic_string_view<wchar_t> format, const Args&... args)
 
 TEST(printf_test, no_args) { EXPECT_EQ("test", test_sprintf("test")); }
 
+#ifdef FMT_FUZZ
+TEST(printf_test, max_precision_no_signed_overflow) {
+  // Outside FMT_FUZZ this valid precision would produce about 2 GiB of output.
+  // Fuzz mode rejects the allocation; UBSan checks the preceding arithmetic.
+  EXPECT_THROW_MSG(test_sprintf(format("%.{}u", INT_MAX), 1u),
+                   std::runtime_error, "fuzzing limit reached");
+}
+#endif
+
 TEST(printf_test, trailing_percent) {
   EXPECT_THROW_MSG(test_sprintf("%"), format_error, "invalid format string");
   EXPECT_THROW_MSG(test_sprintf("hello%"), format_error,

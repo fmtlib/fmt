@@ -3168,8 +3168,9 @@ FMT_CONSTEXPR FMT_INLINE auto write_int(OutputIt out, write_int_arg<T> arg,
   //   <left-padding><prefix><numeric-padding><digits><right-padding>
   // prefix contains chars in three lower bytes and the size in the fourth byte.
   int num_digits = to_int(end - begin);
-  // Slightly faster check for specs.width == 0 && specs.precision == -1.
-  if ((specs.width | (specs.precision + 1)) == 0) {
+  // Check for width == 0 and precision == -1 without signed overflow.
+  if ((static_cast<unsigned>(specs.width) |
+       (static_cast<unsigned>(specs.precision) + 1u)) == 0) {
     auto it = reserve(out, to_unsigned(num_digits) + (prefix >> 24));
     for (unsigned p = prefix & 0xffffff; p != 0; p >>= 8)
       *it++ = static_cast<Char>(p & 0xff);
