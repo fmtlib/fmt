@@ -542,6 +542,26 @@ TEST(std_test, exception_align) {
 TEST(std_test, type_info) {
   EXPECT_EQ(fmt::format("{}", typeid(std::runtime_error)),
             "std::runtime_error");
+
+  auto normalize = [](std::string s) {
+    auto res = fmt::detail::normalize_libcxx_inline_namespaces(s, &s[0]);
+    return std::string(res.data(), res.size());
+  };
+  EXPECT_EQ(normalize("std::__1::runtime_error"), "std::runtime_error");
+  EXPECT_EQ(normalize("std::__1::__fs::filesystem::path"),
+            "std::filesystem::path");
+  EXPECT_EQ(normalize("std::filesystem::__cxx11::path"),
+            "std::filesystem::path");
+  EXPECT_EQ(normalize("std::pair<__int128, std::vector<int>>"),
+            "std::pair<__int128, std::vector<int>>");
+  EXPECT_EQ(normalize("std::pair<my__type, std::vector<int>>"),
+            "std::pair<my__type, std::vector<int>>");
+  EXPECT_EQ(normalize("std::vector<foo__bar::Baz>"),
+            "std::vector<foo__bar::Baz>");
+  EXPECT_EQ(normalize("std::pair<ns::__foo, std::string>"),
+            "std::pair<ns::__foo, std::string>");
+  EXPECT_EQ(normalize("std::vector<std::__foo<int>::bar>"),
+            "std::vector<std::__foo<int>::bar>");
 }
 #endif  // FMT_USE_RTTI
 
