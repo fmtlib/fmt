@@ -158,11 +158,11 @@ TEST(args_test, reserve) {
   store.reserve(2, 1);
   store.push_back(1.5f);
   store.push_back(fmt::arg("a", 42));
-  EXPECT_EQ(fmt::vformat("{} and {a}", store), "1.5 and 42");
+  EXPECT_EQ(fmt::vformat("{0} and {a}", store), "1.5 and 42");
 
   // Growing named argument storage must not leave a dangling pointer to it.
   store.reserve(10, 10);
-  EXPECT_EQ(fmt::vformat("{} and {a}", store), "1.5 and 42");
+  EXPECT_EQ(fmt::vformat("{0} and {a}", store), "1.5 and 42");
 }
 
 struct copy_throwable {
@@ -200,7 +200,7 @@ TEST(args_test, move_constructor) {
   store->push_back(fmt::arg("a1", "foo"));
   auto moved_store = std::move(*store);
   store.reset();
-  EXPECT_EQ(fmt::vformat("{} {} {a1}", moved_store), "42 foo foo");
+  EXPECT_EQ(fmt::vformat("{0} {1} {a1}", moved_store), "42 foo foo");
 }
 
 TEST(args_test, size) {

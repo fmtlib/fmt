@@ -919,7 +919,7 @@ template <typename Char = char> class parse_context {
   }
 
   /// Reports an error if using the automatic argument indexing; otherwise
-  /// switches to the manual indexing.
+  /// switches to the manual indexing, which named arguments also use.
   FMT_CONSTEXPR void check_arg_id(int id) {
     if (next_arg_id_ > 0) {
       report_error("cannot switch from automatic to manual argument indexing");
@@ -929,6 +929,10 @@ template <typename Char = char> class parse_context {
     do_check_arg_id(id);
   }
   FMT_CONSTEXPR void check_arg_id(basic_string_view<Char>) {
+    if (next_arg_id_ > 0) {
+      report_error("cannot switch from automatic to manual argument indexing");
+      return;
+    }
     next_arg_id_ = -1;
   }
   FMT_CONSTEXPR void check_dynamic_spec(int arg_id);
@@ -1750,6 +1754,7 @@ class format_string_checker {
     return id;
   }
   FMT_CONSTEXPR auto on_arg_id(basic_string_view<Char> id) -> int {
+    context_.check_arg_id(id);
     for (int i = 0; i < NUM_NAMED_ARGS; ++i) {
       if (named_args_[i].name == id) return named_args_[i].id;
     }

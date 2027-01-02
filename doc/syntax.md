@@ -26,10 +26,11 @@ id_continue       ::= id_start | digit</code>
 An *arg_id* selects which argument to format. It may be a non-negative
 integer (positional reference) or an identifier matching the name of an
 argument passed via [`fmt::arg`](api.md#arg) (named reference). When *arg_id*
-is omitted, arguments are consumed in left-to-right order; this *automatic*
-indexing must be used uniformly throughout the format string — mixing
-automatic and explicit numeric ids is a compile-time error (or a
-`format_error` at runtime).
+is omitted, arguments are consumed in left-to-right order. This *automatic*
+indexing must be used uniformly throughout the format string, including nested
+width and precision fields: mixing it with numeric or named ids is a
+compile-time error (or a `format_error` at runtime). Numeric and named ids can
+be mixed.
 
 A *format_spec*, introduced by `:`, describes how the value should be
 rendered. Its grammar is type-dependent; the form used by the standard

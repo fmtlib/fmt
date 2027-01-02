@@ -768,7 +768,8 @@ TEST(format_test, named_arg) {
             " -42");
   EXPECT_EQ("st",
             fmt::format("{0:.{precision}}", "str", fmt::arg("precision", 2)));
-  EXPECT_EQ(fmt::format("{} {two}", 1, fmt::arg("two", 2)), "1 2");
+  EXPECT_EQ(fmt::format("{0} {two}", 1, fmt::arg("two", 2)), "1 2");
+  EXPECT_EQ(fmt::format("{two} {0}", 1, fmt::arg("two", 2)), "2 1");
   EXPECT_EQ("42",
             fmt::format("{c}", fmt::arg("a", 0), fmt::arg("b", 0),
                         fmt::arg("c", 42), fmt::arg("d", 0), fmt::arg("e", 0),
@@ -781,6 +782,15 @@ TEST(format_test, named_arg) {
   EXPECT_THROW_MSG((void)fmt::format(runtime("{a}"), 42), format_error,
                    "argument not found");
   EXPECT_THROW_MSG((void)fmt::format(runtime("{a} {}"), fmt::arg("a", 2), 42),
+                   format_error,
+                   "cannot switch from manual to automatic argument indexing");
+  EXPECT_THROW_MSG((void)fmt::format(runtime("{} {a}"), 42, fmt::arg("a", 2)),
+                   format_error,
+                   "cannot switch from automatic to manual argument indexing");
+  EXPECT_THROW_MSG((void)fmt::format(runtime("{:{w}}"), 42, fmt::arg("w", 4)),
+                   format_error,
+                   "cannot switch from automatic to manual argument indexing");
+  EXPECT_THROW_MSG((void)fmt::format(runtime("{a:{}}"), fmt::arg("a", 42), 4),
                    format_error,
                    "cannot switch from manual to automatic argument indexing");
   EXPECT_THROW_MSG(
@@ -2320,7 +2330,7 @@ TEST(format_test, compile_time_string) {
   EXPECT_EQ(fmt::format(FMT_STRING("")), "");
   EXPECT_EQ(fmt::format(FMT_STRING(""), "arg"_a = 42), "");
   EXPECT_EQ(fmt::format(FMT_STRING("{answer}"), "answer"_a = Answer()), "42");
-  EXPECT_EQ(fmt::format(FMT_STRING("{} {two}"), 1, "two"_a = 2), "1 2");
+  EXPECT_EQ(fmt::format(FMT_STRING("{0} {two}"), 1, "two"_a = 2), "1 2");
 #endif
 
   static constexpr char format_str[3] = {'{', '}', '\0'};

@@ -410,10 +410,9 @@ constexpr auto compile_format_string(S fmt) {
       constexpr char_type c =
           arg_id_end_pos != str.size() ? str[arg_id_end_pos] : char_type();
       static_assert(c == '}' || c == ':', "missing '}' in format string");
+      static_assert(ID == manual_indexing_id || ID == 0,
+                    "cannot switch from automatic to manual argument indexing");
       if constexpr (arg_id_result.kind == arg_id_kind::index) {
-        static_assert(
-            ID == manual_indexing_id || ID == 0,
-            "cannot switch from automatic to manual argument indexing");
         constexpr auto arg_index = arg_id_result.arg_id.index;
         return parse_replacement_field_then_tail<
             get_type<arg_index, Args>, Args, arg_id_end_pos, arg_index,
@@ -426,13 +425,12 @@ constexpr auto compile_format_string(S fmt) {
                       "named argument not found");
 
         if constexpr (arg_index >= 0) {
-          constexpr auto next_id =
-              ID != manual_indexing_id ? ID + 1 : manual_indexing_id;
           return parse_replacement_field_then_tail<
               decltype(get_type<arg_index, Args>::value), Args, arg_id_end_pos,
-              arg_index, next_id, DYNAMIC_NAMES>(fmt);
+              arg_index, manual_indexing_id, DYNAMIC_NAMES>(fmt);
         } else if constexpr (c == '}') {
-          return parse_tail<Args, arg_id_end_pos + 1, ID, DYNAMIC_NAMES>(
+          return parse_tail<Args, arg_id_end_pos + 1, manual_indexing_id,
+                            DYNAMIC_NAMES>(
               runtime_named_field<char_type>{arg_id_result.arg_id.name}, fmt);
         } else if constexpr (c == ':') {
           return unknown_format();  // no type info for specs parsing

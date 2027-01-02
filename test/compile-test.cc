@@ -151,9 +151,7 @@ TEST(compile_test, named) {
   EXPECT_EQ("foobar",
             fmt::format(FMT_COMPILE("{a0}{a1}"), fmt::arg("a0", "foo"),
                         fmt::arg("a1", "bar")));
-  EXPECT_EQ("foobar", fmt::format(FMT_COMPILE("{}{a1}"), fmt::arg("a0", "foo"),
-                                  fmt::arg("a1", "bar")));
-  EXPECT_EQ("foofoo", fmt::format(FMT_COMPILE("{a0}{}"), fmt::arg("a0", "foo"),
+  EXPECT_EQ("barfoo", fmt::format(FMT_COMPILE("{a1}{0}"), fmt::arg("a0", "foo"),
                                   fmt::arg("a1", "bar")));
   EXPECT_EQ("foobar", fmt::format(FMT_COMPILE("{0}{a1}"), fmt::arg("a0", "foo"),
                                   fmt::arg("a1", "bar")));
@@ -161,7 +159,7 @@ TEST(compile_test, named) {
                                   fmt::arg("a1", "bar")));
 
   EXPECT_EQ("foobar",
-            fmt::format(FMT_COMPILE("{}{a1}"), "foo", fmt::arg("a1", "bar")));
+            fmt::format(FMT_COMPILE("{0}{a1}"), "foo", fmt::arg("a1", "bar")));
   EXPECT_EQ("foobar",
             fmt::format(FMT_COMPILE("{a0}{a1}"), fmt::arg("a1", "bar"),
                         fmt::arg("a2", "baz"), fmt::arg("a0", "foo")));
@@ -183,6 +181,8 @@ TEST(compile_test, named) {
             fmt::format(FMT_COMPILE("{a0} {a1}"), "a0"_a = 41, "a1"_a = 43));
   EXPECT_EQ("41 43",
             fmt::format(FMT_COMPILE("{a1} {a0}"), "a0"_a = 43, "a1"_a = 41));
+  EXPECT_EQ("41 41", fmt::format(FMT_COMPILE("{a0} {0}"), "a0"_a = 41));
+  EXPECT_EQ("  42", fmt::format(FMT_COMPILE("{a:{w}}"), "a"_a = 42, "w"_a = 4));
 
   // A statically-named argument with a format spec compiles to spec_field,
   // which passes the argument to make_format_args as const (#4866).
