@@ -2096,6 +2096,7 @@ class basic_memory_buffer : public detail::buffer<T> {
   /// object to it.
   FMT_CONSTEXPR20 basic_memory_buffer(basic_memory_buffer&& other) noexcept
       : detail::buffer<T>(grow) {
+    this->set(store_, SIZE);
     move(other);
   }
 
