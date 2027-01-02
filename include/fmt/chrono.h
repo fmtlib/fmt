@@ -754,7 +754,9 @@ FMT_CONSTEXPR auto parse_chrono_format(const Char* begin, const Char* end,
     case 'j': handler.on_day_of_year(pad); break;
     case 'd': handler.on_day_of_month(numeric_system::standard, pad); break;
     case 'e':
-      handler.on_day_of_month(numeric_system::standard, pad_type::space);
+      handler.on_day_of_month(numeric_system::standard,
+                              pad == pad_type::none ? pad_type::none
+                                                    : pad_type::space);
       break;
     // Hour, minute, second:
     case 'H': handler.on_24_hour(numeric_system::standard, pad); break;
@@ -810,7 +812,9 @@ FMT_CONSTEXPR auto parse_chrono_format(const Char* begin, const Char* end,
         handler.on_day_of_month(numeric_system::alternative, pad);
         break;
       case 'e':
-        handler.on_day_of_month(numeric_system::alternative, pad_type::space);
+        handler.on_day_of_month(numeric_system::alternative,
+                                pad == pad_type::none ? pad_type::none
+                                                      : pad_type::space);
         break;
       case 'w': handler.on_dec0_weekday(numeric_system::alternative); break;
       case 'u': handler.on_dec1_weekday(numeric_system::alternative); break;

@@ -1101,6 +1101,8 @@ TEST(chrono_test, glibc_extensions) {
     EXPECT_EQ(fmt::format("{:%-d}", t), "7");
 
     EXPECT_EQ(fmt::format("{:%e}", t), " 7");
+    EXPECT_EQ(fmt::format("{:%_e}", t), " 7");
+    EXPECT_EQ(fmt::format("{:%-e}", t), "7");
   }
 
   {
