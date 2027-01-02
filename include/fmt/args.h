@@ -89,9 +89,11 @@ FMT_EXPORT template <typename Context> class dynamic_format_arg_store {
     };
   };
 
+  // Preserve custom types mapped to T& even if they convert to a string.
   template <typename T>
   using stored_t = conditional_t<
       std::is_convertible<T, std::basic_string<char_type>>::value &&
+          !std::is_reference<detail::mapped_t<T, char_type>>::value &&
           !detail::is_reference_wrapper<T>::value,
       std::basic_string<char_type>, T>;
 
