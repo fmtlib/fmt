@@ -328,34 +328,46 @@ inline auto formatted_size(const S& fmt, T&&... args) -> size_t {
   return buf.count();
 }
 
-inline void vprint(std::FILE* f, wstring_view fmt, wformat_args args) {
+namespace detail {
+inline void vprint_wide(std::FILE* f, wstring_view fmt, wformat_args args,
+                        bool newline = false) {
   FMT_INDETERMINATE auto buf = wmemory_buffer();
   detail::vformat_to(buf, fmt, args);
+  if (newline) buf.push_back(L'\n');
   buf.push_back(L'\0');
   if (std::fputws(buf.data(), f) == -1)
     FMT_THROW(system_error(errno, FMT_STRING("cannot write to file")));
 }
+}  // namespace detail
 
-inline void vprint(wstring_view fmt, wformat_args args) {
-  vprint(stdout, fmt, args);
+FMT_DEPRECATED inline void vprint(std::FILE* f, wstring_view fmt,
+                                  wformat_args args) {
+  detail::vprint_wide(f, fmt, args);
+}
+
+FMT_DEPRECATED inline void vprint(wstring_view fmt, wformat_args args) {
+  detail::vprint_wide(stdout, fmt, args);
 }
 
 template <typename... T>
-void print(std::FILE* f, wformat_string<T...> fmt, T&&... args) {
-  return vprint(f, fmt.get(), fmt::make_wformat_args(args...));
-}
-
-template <typename... T> void print(wformat_string<T...> fmt, T&&... args) {
-  return vprint(fmt.get(), fmt::make_wformat_args(args...));
+FMT_DEPRECATED void print(std::FILE* f, wformat_string<T...> fmt, T&&... args) {
+  detail::vprint_wide(f, fmt.get(), fmt::make_wformat_args(args...));
 }
 
 template <typename... T>
-void println(std::FILE* f, wformat_string<T...> fmt, T&&... args) {
-  return print(f, L"{}\n", fmt::format(fmt, std::forward<T>(args)...));
+FMT_DEPRECATED void print(wformat_string<T...> fmt, T&&... args) {
+  detail::vprint_wide(stdout, fmt.get(), fmt::make_wformat_args(args...));
 }
 
-template <typename... T> void println(wformat_string<T...> fmt, T&&... args) {
-  return print(L"{}\n", fmt::format(fmt, std::forward<T>(args)...));
+template <typename... T>
+FMT_DEPRECATED void println(std::FILE* f, wformat_string<T...> fmt,
+                            T&&... args) {
+  detail::vprint_wide(f, fmt.get(), fmt::make_wformat_args(args...), true);
+}
+
+template <typename... T>
+FMT_DEPRECATED void println(wformat_string<T...> fmt, T&&... args) {
+  detail::vprint_wide(stdout, fmt.get(), fmt::make_wformat_args(args...), true);
 }
 
 inline auto vformat(text_style ts, wstring_view fmt, wformat_args args)

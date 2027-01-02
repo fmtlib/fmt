@@ -5,6 +5,9 @@
 //
 // For the license information refer to format.h.
 
+// Suppress deprecation warnings since wide print is tested below.
+#define FMT_DEPRECATED
+
 #include "fmt/xchar.h"
 
 #include <complex>
