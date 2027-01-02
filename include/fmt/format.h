@@ -2324,6 +2324,8 @@ template <int BITS, typename UInt>
 FMT_CONSTEXPR auto count_digits(UInt n) -> int {
   if (!is_constant_evaluated() && num_bits<UInt>() == 32)
     return (clz(static_cast<uint32_t>(n) | 1) ^ 31) / BITS + 1;
+  if (!is_constant_evaluated() && num_bits<UInt>() == 64)
+    return (clz(static_cast<uint64_t>(n) | 1) ^ 63) / BITS + 1;
   // Lambda avoids unreachable code warnings from NVHPC.
   return [](UInt m) {
     int num_digits = 0;
